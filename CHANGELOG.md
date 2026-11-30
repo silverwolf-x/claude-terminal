@@ -1,5 +1,9 @@
 # Changelog
 
+## 12.0.10
+- **Fixed: after *Reload Window*, jumping to a session opened a second copy** (`claude --resume`) instead of the terminal it was running in, and its alerts were treated as coming from another window. VS Code revives terminals without the environment that identified them; the extension now also remembers each terminal's shell process id and recognises revived terminals by it. Terminals started by an older version are recognised from their first hook event.
+- Jumping to a session that last ran in a terminal this window does not own asks before resuming it here.
+
 ## 12.0.9
 - **Windows notifications, reworked after Pi Desktop.** They now show as *Visual Studio Code* (its own icon and notification settings) instead of *Windows PowerShell*, with *Claude Terminal* as the source line. Each session keeps one notification: a newer alert replaces the previous one instead of piling up. Clicking it focuses the very VS Code window that runs the session (even with several windows open) and opens the session; a click on a session that is gone just brings the window forward. The toast is silent when the extension already plays its own sound.
 
