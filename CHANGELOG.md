@@ -1,5 +1,8 @@
 # Changelog
 
+## 12.0.9
+- **Windows notifications, reworked after Pi Desktop.** They now show as *Visual Studio Code* (its own icon and notification settings) instead of *Windows PowerShell*, with *Claude Terminal* as the source line. Each session keeps one notification: a newer alert replaces the previous one instead of piling up. Clicking it focuses the very VS Code window that runs the session (even with several windows open) and opens the session; a click on a session that is gone just brings the window forward. The toast is silent when the extension already plays its own sound.
+
 ## 12.0.8
 - **Windows: click a desktop notification to jump to the session** in VS Code.
 - **Windows: hooks never hold Claude up.** Each hook starts PowerShell, which takes about a second and occasionally stalls (antivirus, load) until Claude Code's timeout, delaying your prompt by up to 30 s. The hooks are now installed with `async: true`, so Claude Code starts them in the background and moves on. Existing installs show as outdated; click the status bar item to update.
