@@ -18,6 +18,8 @@ const { SessionStore } = require('./host/sessions');
 const { Terminals } = require('./host/terminals');
 const { Alerts } = require('./host/alerts');
 const { EventsWatcher } = require('./host/eventsWatcher');
+const { KeepAwake } = require('./host/keepAwake');
+const keepAwakePolicy = require('./core/keepAwake');
 const { UsageStatus } = require('./ui/usageStatus');
 const { SessionsProvider } = require('./ui/sessionsView');
 const { PushService } = require('./ui/pushService');
@@ -46,6 +48,7 @@ const CHILD_TTL_MS = 3600 * 1000;
 /** @type {UsageStatus} */ let usage;
 /** @type {PushService} */ let pushService;
 /** @type {SessionsProvider} */ let tree;
+/** @type {KeepAwake} */ let keepAwake;
 let hookState = 'none';
 let settingsWatcher = null;
 const intervals = [];
@@ -62,6 +65,19 @@ function run(cmd, label) {
 
 function refreshTree() {
   tree?.refresh();
+  updateKeepAwake();
+}
+
+/** Hold off idle sleep while any session in this window is mid-turn (setting `power.keepAwake`). */
+function updateKeepAwake() {
+  if (!keepAwake || !sessions) return;
+  if (!cfg('power.keepAwake')) { keepAwake.stop('turned off'); return; }
+  const working = keepAwakePolicy.workingSessions(sessions.values(), {
+    now: Date.now(),
+    terminalAlive: (tid) => terminals.has(tid),
+    mtimeOf: (file) => { try { return fs.statSync(file).mtimeMs; } catch { return 0; } },
+  });
+  keepAwake.set(working.length > 0, working.length);
 }
 
 function recentSince() {
@@ -354,7 +370,8 @@ function activate(context) {
   pushService = new PushService(context, cfg, out, { muted: () => alerts.pushMuted(), userAtVsCode });
   alerts = new Alerts({ ctx, cfg, log: out, sessions, terminals, push: pushService, claimsDir: CLAIMS_DIR, run, openSession, onChange: refreshTree });
   events = new EventsWatcher(EVENTS_DIR, onHookEvent, out);
-  context.subscriptions.push(out, alerts, usage, pushService, { dispose: () => events.stop() });
+  keepAwake = new KeepAwake({ log: out });
+  context.subscriptions.push(out, alerts, usage, pushService, keepAwake, { dispose: () => events.stop() });
 
   tree = new SessionsProvider({
     sessions: sessions.map,
@@ -383,6 +400,7 @@ function activate(context) {
     const slow = ticks % SLOW_TICKS === 0;
     usage.update(slow);
     if (slow) prune();
+    updateKeepAwake(); // a turn that went silent (crash, no Stop hook) eventually lets go
   }, TICK_MS));
   stampFocus();
   intervals.push(setInterval(stampFocus, FOCUS_STAMP_MS));
@@ -437,7 +455,7 @@ function activate(context) {
     }),
     vscode.workspace.onDidChangeConfiguration((e) => {
       if (!e.affectsConfiguration('claudeTerminal')) return;
-      alerts.updateMute(); alerts.updateBell(); usage.update(true);
+      alerts.updateMute(); alerts.updateBell(); usage.update(true); updateKeepAwake();
       if (e.affectsConfiguration('claudeTerminal.notification.scope') || e.affectsConfiguration('claudeTerminal.sessions')) {
         pruneOutOfScope();
         loadRecentSessions().catch(() => {});
@@ -457,6 +475,7 @@ function activate(context) {
   return {
     state: () => ({
       hookState,
+      keepAwake: !!keepAwake?.active,
       pending: Object.fromEntries(alerts.pending),
       sessions: [...sessions.values()].map((s) => ({ id: s.id, status: s.status, terminalId: s.terminalId, cwd: s.cwd, title: s.title, message: s.message })),
     }),
@@ -471,6 +490,7 @@ function deactivate() {
   pushService?.cancelAll();
   alerts?.stopTimers();
   usage?.dispose();
+  keepAwake?.dispose();
 }
 
 module.exports = { activate, deactivate };

@@ -38,6 +38,9 @@ The status bar shows today's token usage across all sessions. Hover it for a tab
 
 **Plan limits.** For each Claude subscription OAuth token (`sk-ant-oat…`) found in `~/.claude/settings.json` (`env.CLAUDE_CODE_OAUTH_TOKEN*`), the environment or `~/.claude/.credentials.json`, the tooltip shows how much of the 5-hour and 7-day windows is used, as a bar, and when each window resets. The status bar shows the active token's binding window and turns yellow at 90 % and red at 98 %. The numbers come from the rate-limit headers of a one-token Haiku request to `api.anthropic.com` (about 20 tokens of your 5-hour window per check), repeated every `claudeTerminal.usage.limitsRefreshMinutes` (default 15, `0` = only on demand). Tokens are never shown or logged. Set `claudeTerminal.usage.showLimits` to `false` to turn this off.
 
+### ☕ Keep awake
+While a Claude session is working (from your prompt until Claude finishes, including background tasks it is still waiting on), the computer does not go to sleep from inactivity. The display can still turn off, and sleeping manually or closing the lid works as usual. The lock is released a minute after the last session finishes, when its terminal is closed, or after 30 minutes with no sign of life. It uses the system's own tool: `SetThreadExecutionState` via PowerShell on Windows, `caffeinate -i` on macOS, `systemd-inhibit --what=idle` on Linux. It needs the hooks; turn it off with `claudeTerminal.power.keepAwake`.
+
 ## Alerts
 
 Alerts need Claude Code hooks. On first start the extension offers to install them, and until you do, the status bar shows **Claude alerts off**; click it to install. You can also run **Claude Terminal: Enable Alerts (Install Claude Code Hooks)**. This adds `SessionStart`, `UserPromptSubmit`, `Notification` and `Stop` hooks to `~/.claude/settings.json`. It also adds `PreToolUse` / `PostToolUse` hooks, scoped to `AskUserQuestion` and `ExitPlanMode` only, so ordinary tool calls never run a hook.
@@ -59,7 +62,7 @@ Credentials are stored in VS Code's secure storage, not in `settings.json`. By d
 
 ## Privacy & security
 
-- Everything is processed locally. The only network requests are the phone pushes you configure the daily download of the public price list (a plain GET; set `claudeTerminal.usage.pricingUrl` to empty to turn it off), and the plan-limits check, which sends each local OAuth token only to `api.anthropic.com` (set `claudeTerminal.usage.showLimits` to `false` to turn it off).
+- Everything is processed locally. The only network requests are the phone pushes you configure, the daily download of the public price list (a plain GET; set `claudeTerminal.usage.pricingUrl` to empty to turn it off), and the plan-limits check, which sends each local OAuth token only to `api.anthropic.com` (set `claudeTerminal.usage.showLimits` to `false` to turn it off).
 - Settings that run commands or reach the network (`terminal.command`, `terminal.args`, custom sound files, push provider and server) can only be set in **user** settings. A repository's `.vscode/settings.json` cannot change them.
 
 ## Requirements

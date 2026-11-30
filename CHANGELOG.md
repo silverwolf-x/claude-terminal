@@ -1,5 +1,8 @@
 # Changelog
 
+## 12.0.6
+- **Keep the computer awake while Claude works** (`power.keepAwake`, on by default). From the moment you send a prompt until Claude finishes, including background tasks it is still waiting on, idle sleep is held off. The display can still turn off; manual sleep and closing the lid still work. It uses the system's own tool (`SetThreadExecutionState` on Windows, `caffeinate -i` on macOS, `systemd-inhibit --what=idle` on Linux), so there are no new dependencies. The lock is released one minute after the last session finishes, when its terminal is closed, or after 30 minutes with no sign of life (a crashed session never sends its *finished* hook).
+
 ## 12.0.5
 - **Plan limits in the usage item.** For every Claude subscription token (`sk-ant-oat…`) in `~/.claude/settings.json` (`env`) or `~/.claude/.credentials.json`: the 5-hour and weekly windows (and any other window the plan has), each with a progress bar, the reset time and a countdown. The token in use is marked; its binding window is shown in the status bar (yellow from 90 %, red when the limit is reached). Checked every 15 minutes (`usage.limitsRefreshMinutes`, `0` = only on click) with a 1-token Haiku request per token; turn off with `usage.showLimits`.
 - **Redesigned usage tooltip:** one table with tokens *and cost* per kind (so it is obvious that cache reads are most of the bill), a total row, a per-model table only when more than one model was used, and a refresh link.

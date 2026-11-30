@@ -669,4 +669,88 @@ test('usage cost is split by token kind and adds up', () => {
   close(t.costBy.input + t.costBy.output + t.costBy.cacheRead + t.costBy.cacheWrite, t.cost);
 });
 
+// ── keep awake ──
+
+const keepAwake = require('../src/core/keepAwake');
+const { KeepAwake } = require('../src/host/keepAwake');
+
+test('keep awake: per-platform inhibitor blocks idle sleep only', () => {
+  const win = keepAwake.inhibitorCommand('win32', 42);
+  assert.strictEqual(win.cmd, 'powershell.exe');
+  const script = Buffer.from(win.args[win.args.indexOf('-EncodedCommand') + 1], 'base64').toString('utf16le');
+  assert.strictEqual(script, keepAwake.WIN_SCRIPT);
+  assert.match(script, /SetThreadExecutionState\(\[uint32\]2147483649\)/); // ES_CONTINUOUS | ES_SYSTEM_REQUIRED, no display
+  assert.match(script, /\[Console\]::In\.ReadToEnd\(\)/); // released when our stdin closes
+  assert.deepStrictEqual(keepAwake.inhibitorCommand('darwin', 42), { cmd: 'caffeinate', args: ['-i', '-w', '42'] });
+  const lin = keepAwake.inhibitorCommand('linux', 42);
+  assert.strictEqual(lin.cmd, 'systemd-inhibit');
+  assert.ok(lin.args.includes('--what=idle') && lin.args.at(-1) === 'cat');
+  assert.strictEqual(keepAwake.inhibitorCommand('aix', 42), null);
+});
+
+test('keep awake: only live, running sessions count', () => {
+  const now = 10 * 3600 * 1000;
+  const min = 60 * 1000;
+  const list = [
+    { id: 'run', status: 'running', updatedAt: now - min },
+    { id: 'done', status: 'done', updatedAt: now },
+    { id: 'attn', status: 'attention', updatedAt: now },
+    { id: 'closed', status: 'running', updatedAt: now, terminalId: 'gone' },
+    { id: 'mine', status: 'running', updatedAt: now, terminalId: 'alive' },
+    { id: 'stale', status: 'running', updatedAt: now - 31 * min },
+    { id: 'busy', status: 'running', updatedAt: now - 120 * min, file: 'recent.jsonl' }, // long turn, transcript still growing
+  ];
+  const ids = keepAwake.workingSessions(list, {
+    now, terminalAlive: (t) => t === 'alive', mtimeOf: (f) => (f === 'recent.jsonl' ? now - 2 * min : 0),
+  });
+  assert.deepStrictEqual(ids, ['run', 'mine', 'busy']);
+});
+
+test('keep awake: one helper while wanted, released after a delay, gives up when unavailable', () => {
+  const logs = [];
+  const log = { info: (m) => logs.push(m), warn: (m) => logs.push(m) };
+  const { EventEmitter } = require('events');
+  const spawned = [];
+  const spawnImpl = (cmd, args, opts) => {
+    const c = new EventEmitter();
+    c.stdin = Object.assign(new EventEmitter(), { end: () => { c.stdinEnded = true; } });
+    c.kill = () => { c.killed = true; };
+    c.cmd = cmd; c.opts = opts;
+    spawned.push(c);
+    return c;
+  };
+  const ka = new KeepAwake({ log, platform: 'darwin', spawnImpl });
+  ka.set(true, 1); ka.set(true, 2);
+  assert.strictEqual(spawned.length, 1);
+  assert.strictEqual(spawned[0].cmd, 'caffeinate');
+  assert.deepStrictEqual(spawned[0].opts.stdio, ['pipe', 'ignore', 'ignore']);
+  assert.ok(ka.active);
+  ka.set(false); // grace period: still held
+  assert.ok(ka.active && !spawned[0].killed && ka.releaseTimer);
+  ka.set(true, 1); // next turn starts: keep the same helper
+  assert.ok(!ka.releaseTimer && spawned.length === 1);
+  ka.dispose();
+  assert.ok(!ka.active && spawned[0].killed && spawned[0].stdinEnded);
+  spawned[0].emit('exit', null); // our own kill is not a failure
+  assert.strictEqual(ka.failures, 0);
+
+  // the helper dies on its own: retried, but not forever
+  for (let i = 0; i < 3; i++) { ka.set(true, 1); spawned.at(-1).emit('exit', 1); }
+  assert.ok(ka.unsupported);
+  ka.set(true, 1);
+  assert.strictEqual(spawned.length, 4);
+
+  // tool missing: one warning, no respawn
+  const ka2 = new KeepAwake({ log, platform: 'linux', spawnImpl });
+  ka2.set(true, 1);
+  spawned.at(-1).emit('error', new Error('spawn systemd-inhibit ENOENT'));
+  ka2.set(true, 1);
+  assert.strictEqual(spawned.length, 5);
+  assert.ok(!ka2.active && logs.some((m) => /ENOENT/.test(m)));
+
+  const ka3 = new KeepAwake({ log, platform: 'aix', spawnImpl });
+  ka3.set(true, 1);
+  assert.strictEqual(spawned.length, 5);
+});
+
 test.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
