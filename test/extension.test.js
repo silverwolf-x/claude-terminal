@@ -96,6 +96,10 @@ const vscode = {
   commands: { registerCommand: (id, fn) => { commands[id] = fn; return { dispose() {} }; }, executeCommand: async () => {} },
 };
 
+// The assertions use the macOS command shapes (afplay, osascript); CI runs on Linux, where the POSIX
+// hook command is identical and the sound/notification commands are intercepted below anyway.
+Object.defineProperty(process, 'platform', { value: 'darwin' });
+
 const cp = require('child_process');
 const realExec = cp.exec;
 cp.exec = (cmd, opts, cb) => {
