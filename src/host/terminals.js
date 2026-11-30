@@ -53,7 +53,8 @@ class Terminals {
   bind(sid, tid) {
     const t = this.byId.get(tid);
     if (!t) return;
-    const s = this.sessions.ensure(sid, { cwd: this.info.get(t).cwd });
+    const s = this.sessions.ensure(sid);
+    s.cwd ||= this.info.get(t).cwd;
     for (const i of this.info.values()) if (i.sessionId === sid && i.id !== tid) i.sessionId = undefined;
     for (const o of this.sessions.values()) if (o.terminalId === tid && o.id !== sid) o.terminalId = undefined;
     this.info.get(t).sessionId = sid;

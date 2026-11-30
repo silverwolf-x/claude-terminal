@@ -70,7 +70,7 @@ class SessionStore {
         const d = head.describe(await head.readHead(f.file));
         if (d.nonInteractive || (!f.named && !(d.cwd && inScope(d.cwd)))) continue;
         if (f.named && d.cwd && !inScope(d.cwd)) continue;
-        const id = d.sessionId || path.basename(f.file, '.jsonl');
+        const id = path.basename(f.file, '.jsonl');
         const known = this.map.has(id);
         const s = this.ensure(id, { cwd: d.cwd || undefined, file: f.file });
         if (d.branch) s.branch = d.branch;
