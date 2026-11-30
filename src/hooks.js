@@ -61,19 +61,30 @@ function isOurs(cmd) {
   return decodedCommand(cmd).includes(HOOK_MARKER);
 }
 
+/**
+ * Our hook entry. On Windows each run starts PowerShell (about a second, sometimes far longer under
+ * load or antivirus scans), so it runs `async`: Claude Code never waits for it. The events only
+ * feed alerts, so a moment's delay costs nothing. Elsewhere the shell command takes milliseconds.
+ */
+function hookEntry(platform) {
+  const h = { type: 'command', command: hookCommand(platform) };
+  if (platform === 'win32') h.async = true;
+  return h;
+}
+
 /** @returns {'none'|'current'|'outdated'} */
 function hooksStatus(settings, platform) {
   const hooks = settings?.hooks;
   if (!hooks || typeof hooks !== 'object') return 'none';
   const groups = (arr) => (Array.isArray(arr) ? arr : []).filter((g) => g && typeof g === 'object');
-  const oursIn = (g) => (Array.isArray(g.hooks) ? g.hooks : []).map((h) => h?.command).filter(isOurs);
+  const oursIn = (g) => (Array.isArray(g.hooks) ? g.hooks : []).filter((h) => isOurs(h?.command));
   const anyOurs = Object.values(hooks).some((arr) => groups(arr).some((g) => oursIn(g).length));
   if (!anyOurs) return 'none';
-  const expected = hookCommand(platform);
+  const want = hookEntry(platform);
   const complete = HOOK_SPECS.every(({ event, matcher }) => {
     const mine = groups(hooks[event]).filter((g) => oursIn(g).length);
-    return mine.length === 1 && oursIn(mine[0]).length === 1 && oursIn(mine[0])[0] === expected
-      && (mine[0].matcher || '') === (matcher || '');
+    const h = mine.length === 1 && oursIn(mine[0]).length === 1 && oursIn(mine[0])[0];
+    return !!h && h.command === want.command && !!h.async === !!want.async && (mine[0].matcher || '') === (matcher || '');
   });
   const stray = Object.keys(hooks).some((ev) => !HOOK_EVENTS.includes(ev) && groups(hooks[ev]).some((g) => oursIn(g).length));
   return complete && !stray ? 'current' : 'outdated';
@@ -96,9 +107,8 @@ function removeHooks(settings) {
 function addHooks(settings, platform) {
   const s = removeHooks(settings);
   s.hooks = s.hooks || {};
-  const command = hookCommand(platform);
   for (const { event, matcher } of HOOK_SPECS) {
-    const group = matcher ? { matcher, hooks: [{ type: 'command', command }] } : { hooks: [{ type: 'command', command }] };
+    const group = { ...(matcher ? { matcher } : {}), hooks: [hookEntry(platform)] };
     s.hooks[event] = [...(Array.isArray(s.hooks[event]) ? s.hooks[event] : []), group];
   }
   return s;

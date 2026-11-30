@@ -139,6 +139,11 @@ test('windows hook commands are recognised through base64', () => {
   const dir = 'C:\\u\\.claude\\claude-terminal-events';
   const win = hooks.addHooks({}, 'win32', dir);
   assert.strictEqual(hooks.hooksStatus(win, 'win32', dir), 'current');
+  assert.ok(Object.values(win.hooks).every((gs) => gs[0].hooks[0].async === true), 'PowerShell hooks never block Claude');
+  const blocking = JSON.parse(JSON.stringify(win));
+  for (const gs of Object.values(blocking.hooks)) delete gs[0].hooks[0].async;
+  assert.strictEqual(hooks.hooksStatus(blocking, 'win32', dir), 'outdated', 'older blocking installs get updated');
+  assert.ok(!('async' in hooks.addHooks({}, 'darwin').hooks.Stop[0].hooks[0]), 'the fast shell hook stays in order');
   assert.deepStrictEqual(hooks.removeHooks(win), {});
 });
 

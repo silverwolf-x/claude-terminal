@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+- **Windows: hooks never hold Claude up.** Each hook starts PowerShell, which takes about a second and occasionally stalls (antivirus, load) until Claude Code's timeout, delaying your prompt by up to 30 s. The hooks are now installed with `async: true`, so Claude Code starts them in the background and moves on. Existing installs show as outdated; click the status bar item to update.
+- A plan review or question no longer alerts twice (once for the dialog, once for Claude Code's own permission prompt).
+- A turn interrupted with Esc no longer stays "running" (and no longer keeps the computer awake); approving a permission no longer lets it sleep mid-turn.
+- Usage tooltip: share of cost as a plain percentage; one line when every token's limit check fails the same way; the active token marked with ✓.
+
 ## 12.0.7
 - **Fable weekly limit.** The limit check now asks Fable (falling back to Haiku when Fable is not available to a token), because Anthropic reports a model's own weekly limit only on requests to that model. The tooltip shows it as *Weekly · Fable*. Any other window Anthropic reports gets its own column too.
 - **Cleaner usage tooltip**, in VS Code's default style with no custom colors. It opens with today's cost as a heading, followed by tokens and models. Each token kind gets a *share of cost* bar. Plan limits are one table with one row per token and one column per window; each cell shows usage, then time to reset and the reset time on a second line. *Limit reached*, *not on this plan* (—) and token errors each get their own cell.

@@ -52,7 +52,7 @@ Status: implemented
 - **代价与已知上限**：
   - 不装 hooks 就没有提醒；hooks 装好之前就在运行的会话，要重启后才会被追踪。
   - 授权提醒的文字只能用 Claude Code `Notification` 给的原文（如 “Claude needs your permission to use Bash”），不再精确到具体命令。
-  - Windows 上每个 hook 事件仍要启动一次 PowerShell（见上面的备选方案）。
+  - Windows 上每个 hook 事件仍要启动一次 PowerShell（见上面的备选方案）。实测每次 1.1–1.9 秒，偶尔卡到 Claude Code 的 30 秒超时，挡住 prompt。从下一个版本起，Windows 的 hook 加上 `async: true`，Claude Code 在后台启动、不再等待。没选 HTTP hook（`type: "http"`），因为它不支持 `SessionStart`，而且 VS Code 没开时每次都会报连接失败；没选本地端口加 `curl`，因为要常驻监听、多窗口还得选主。代价是两次 PowerShell 启动耗时差别很大时，事件可能乱序；普通回合的间隔远大于启动耗时，不受影响。
   - 事件文件按 mtime 排序，mtime 相同再按文件名。POSIX 的 hook 文件名精确到秒，所以在 mtime 只到秒的文件系统上（如 FAT、部分网络盘），同一秒内的 `UserPromptSubmit` → `Stop` 可能按相反顺序处理。APFS、ext4、NTFS 的 mtime 都是亚秒级，不受影响。要彻底修好得改 hook 命令（macOS 的 BSD `date` 不支持 `%N`，需要换别的方式取时间），这又会让所有已安装的 hooks 变成 outdated，所以和上面“hook 换成更便宜的写法”合并，放到同一次再做。
   - 设置项减少了 4 个，推送渠道减少了 2 个，旧配置需要用户迁移。
   - 如果 Claude Code 改了 hook 事件或字段名（如 `last_assistant_message`、`background_tasks`、`notification_type`），`reduce` 是唯一需要改的地方。
