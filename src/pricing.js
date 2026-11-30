@@ -24,7 +24,7 @@ function normalizeModel(model) {
     .replace(/\[[^\]]*\]$/, '')
     .replace(/^.*\//, '')
     .replace(/^(?:[a-z]{2,6}\.)?anthropic\./, '')
-    .replace(/-v\d+(?::\d+)?$/, '')
+    .replace(/-v\d+:\d+$/, '') // Bedrock only; `deepseek-v3` keeps its version
     .replace(/@(\d{8})$/, '-$1');
 }
 
@@ -120,12 +120,13 @@ function ratesFor(p, promptTokens) {
   return p.long && promptTokens > LONG_CONTEXT_TOKENS ? p.long : p;
 }
 
-function download(url, timeoutMs = 30000) {
+function download(url, timeoutMs = 30000, hops = 5) {
   return new Promise((resolve, reject) => {
     const req = https.get(url, { headers: { 'User-Agent': 'claude-terminal-vscode', Accept: 'application/json' }, timeout: timeoutMs }, (res) => {
       if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
         res.resume();
-        resolve(download(new URL(res.headers.location, url).toString(), timeoutMs));
+        if (hops <= 0) { reject(new Error('too many redirects')); return; }
+        resolve(download(new URL(res.headers.location, url).toString(), timeoutMs, hops - 1));
         return;
       }
       if (res.statusCode !== 200) { res.resume(); reject(new Error(`HTTP ${res.statusCode}`)); return; }

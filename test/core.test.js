@@ -371,6 +371,7 @@ test('price snapshot: only official vendor prices for the vendor\'s own models, 
 
 test('price lookup: normalised ids, dated snapshots, no fall-through to a different model', () => {
   const t = pricing.tableFromSnapshot(SNAPSHOT);
+  assert.notStrictEqual(pricing.normalizeModel('deepseek-v3'), pricing.normalizeModel('deepseek-v2'), 'only Bedrock -vN:M is a version suffix');
   for (const id of ['claude-opus-5-5', 'claude-opus-5-5-20270101', 'claude-opus-5-5[1m]', 'eu.anthropic.claude-opus-5-5-v1:0', 'anthropic/claude-opus-5-5', 'claude-opus-5-5@20270101']) {
     assert.strictEqual(pricing.lookup(t, id), t['claude-opus-5-5'], id);
   }
