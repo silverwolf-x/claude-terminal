@@ -15,7 +15,7 @@ Claude Code often runs for minutes at a time. Most of that time you're either wa
 - **Exact, from Claude Code itself.** Alerts come from Claude Code hooks, which the extension installs with one click. There is no guessing from timings or transcripts, so a long command that auto mode approved never rings as "needs your input". Each alert is linked to the terminal tab it came from.
 - **Background work aware.** Progress updates from Monitors or background commands don't ring. The final summary does (see [Alerts](#alerts)).
 - **Task duration** in the alert ("finished · my-app (3m 12s)"). You can also set a minimum duration so quick answers don't trigger an alert.
-- **Desktop notifications** when VS Code is in the background (macOS, Windows, Linux).
+- **Desktop notifications** when VS Code is in the background (macOS, Windows, Linux). On Windows they come from VS Code itself, one per session (a newer one replaces it), and clicking one brings back the exact VS Code window that runs the session and opens it.
 - **📱 Phone push** through **ntfy** or any **webhook**. A push is sent only if the alert is still unanswered after N seconds and you're away from VS Code.
 - **No noise.** It stays quiet if you're already looking at that session. Each window only tracks its own workspace, so other windows don't repeat the alert. You can also mute everything (Do Not Disturb), set **quiet hours**, or turn on an optional **repeat reminder** and **voice announcement**.
 - **Sound control.** Adjustable volume, 14 macOS sounds with live preview, or any wav/mp3/aiff file on every platform.

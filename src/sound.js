@@ -1,4 +1,4 @@
-// Builds platform-specific shell commands for sounds, speech and desktop notifications.
+// Builds platform-specific shell commands for sounds and speech (notifications: core/desktopNotify).
 const MAC_SOUNDS = ['Basso', 'Blow', 'Bottle', 'Frog', 'Funk', 'Glass', 'Hero', 'Morse', 'Ping', 'Pop', 'Purr', 'Sosumi', 'Submarine', 'Tink'];
 
 const WIN_DEFAULTS = {
@@ -55,27 +55,4 @@ function buildSpeakCommand(platform, text) {
   return `spd-say ${shQuote(text)} 2>/dev/null || espeak ${shQuote(text)} 2>/dev/null || true`;
 }
 
-/** @param {string} [launchUri] Windows: opened when the toast is clicked (e.g. vscode://…) */
-function buildSystemNotificationCommand(platform, title, message, launchUri) {
-  if (platform === 'darwin') {
-    const esc = (s) => String(s).replace(/\\/g, '\\\\').replace(/"/g, '\\"');
-    const script = `display notification "${esc(message)}" with title "${esc(title)}"`;
-    return `osascript -e ${shQuote(script)}`;
-  }
-  if (platform === 'win32') {
-    const xmlEsc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-    const launch = launchUri ? ` activationType="protocol" launch="${xmlEsc(launchUri)}"` : '';
-    const xml = `<toast${launch}><visual><binding template="ToastGeneric"><text>${xmlEsc(title)}</text><text>${xmlEsc(message)}</text></binding></visual></toast>`;
-    return psEncoded([
-      '[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] > $null',
-      '[Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType = WindowsRuntime] > $null',
-      '$x = New-Object Windows.Data.Xml.Dom.XmlDocument',
-      `$x.LoadXml(${psQuote(xml)})`,
-      "$id = '{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\\WindowsPowerShell\\v1.0\\powershell.exe'",
-      '[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($id).Show([Windows.UI.Notifications.ToastNotification]::new($x))',
-    ].join('; '));
-  }
-  return `notify-send -a 'Claude Terminal' -- ${shQuote(title)} ${shQuote(message)} 2>/dev/null || true`;
-}
-
-module.exports = { MAC_SOUNDS, buildPlayCommand, buildSpeakCommand, buildSystemNotificationCommand, psEncoded, shQuote };
+module.exports = { MAC_SOUNDS, buildPlayCommand, buildSpeakCommand, psEncoded, psQuote, shQuote };

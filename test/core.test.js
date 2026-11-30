@@ -8,6 +8,7 @@ const util = require('../src/util');
 const hookEvents = require('../src/core/hookEvents');
 const transcriptHead = require('../src/core/transcriptHead');
 const sound = require('../src/sound');
+const desktopNotify = require('../src/core/desktopNotify');
 const push = require('../src/push');
 const hooks = require('../src/hooks');
 const usage = require('../src/usage');
@@ -76,12 +77,31 @@ test('sound commands per platform', () => {
 });
 
 test('notification command escapes quotes', () => {
-  const c = sound.buildSystemNotificationCommand('darwin', 'It "works"', "it's");
+  const c = desktopNotify.notifyCommand('darwin', { title: 'It "works"', body: "it's" });
   assert.ok(c.startsWith('osascript -e '));
   assert.ok(c.includes('\\"works\\"'));
-  const win = sound.buildSystemNotificationCommand('win32', 'T', 'M', 'vscode://cjnoname.claude-terminal/open?session=a&b');
-  const script = Buffer.from(/-EncodedCommand (\S+)/.exec(win)[1], 'base64').toString('utf16le');
-  assert.ok(script.includes('<toast activationType="protocol" launch="vscode://cjnoname.claude-terminal/open?session=a&amp;b">'), 'a click opens VS Code at the session');
+});
+
+test('desktop notification: sent as VS Code, one per session, a click opens the session in its own window', () => {
+  const winId = desktopNotify.windowIdFromLogPath('C:\\Users\\me\\AppData\\Roaming\\Code\\logs\\20261130T184340\\window3\\exthost\\cjnoname.claude-terminal');
+  assert.strictEqual(winId, '3');
+  assert.strictEqual(desktopNotify.windowIdFromLogPath('/tmp/logs/x'), undefined);
+  const uri = desktopNotify.openUri({ scheme: 'vscode', extensionId: 'cjnoname.claude-terminal', sessionId: 'S 1&x', windowId: winId });
+  assert.strictEqual(uri, 'vscode://cjnoname.claude-terminal/open?session=S+1%26x&windowId=3');
+  const u = new URL(uri);
+  assert.strictEqual(desktopNotify.parseOpenUri({ path: u.pathname, query: u.search.slice(1) }), 'S 1&x');
+  assert.strictEqual(desktopNotify.parseOpenUri({ path: '/open', query: '' }), '', 'a test alert just brings the window forward');
+  assert.strictEqual(desktopNotify.parseOpenUri({ path: '/other', query: 'session=x' }), null);
+
+  const cmd = desktopNotify.notifyCommand('win32', { title: 'T <b>', body: "it's", launchUri: uri, tag: 'S1', aumid: 'Microsoft.VisualStudioCode', silent: true });
+  const script = Buffer.from(/-EncodedCommand (\S+)/.exec(cmd)[1], 'base64').toString('utf16le');
+  assert.ok(script.includes(`launch="${uri.replace(/&/g, '&amp;')}"`) && script.includes('activationType="protocol"'), 'a click opens the URI');
+  assert.ok(script.includes("CreateToastNotifier('Microsoft.VisualStudioCode')"), 'shows as VS Code');
+  assert.ok(script.includes("$t.Tag = 'S1'") && script.includes("$t.Group = 'claude-terminal'"), 'replaces the session\'s previous toast');
+  assert.ok(script.includes('<audio silent="true"/>'), 'no second sound');
+  assert.ok(script.includes('T &lt;b&gt;') && script.includes("it''s"), 'XML and PowerShell escaping');
+  const fallback = Buffer.from(/-EncodedCommand (\S+)/.exec(desktopNotify.notifyCommand('win32', { title: 'T', body: 'B' }))[1], 'base64').toString('utf16le');
+  assert.ok(fallback.includes(desktopNotify.POWERSHELL_AUMID) && !fallback.includes('<audio'));
 });
 
 // ── push ──
@@ -297,7 +317,7 @@ test('usage tracker reads incrementally and resets at midnight', async () => {
 });
 
 test('notify-send cannot be fed options through the message', () => {
-  const c = sound.buildSystemNotificationCommand('linux', '-t', '--icon=/etc/passwd');
+  const c = desktopNotify.notifyCommand('linux', { title: '-t', body: '--icon=/etc/passwd' });
   assert.match(c, /notify-send -a 'Claude Terminal' -- '-t' '--icon=\/etc\/passwd'/);
 });
 

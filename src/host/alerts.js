@@ -6,6 +6,7 @@ const fs = require('fs');
 const path = require('path');
 const util = require('../util');
 const sound = require('../sound');
+const desktopNotify = require('../core/desktopNotify');
 const claims = require('../claims');
 
 const MIN_SOUND_GAP_MS = 1500;
@@ -39,9 +40,30 @@ class Alerts {
     this.treeView = null;
   }
 
-  /** Clicking a Windows toast opens this; the extension's URI handler jumps to the session. */
-  openUri(sid) {
-    return `${vscode.env.uriScheme}://${this.ctx.extension.id}/open${sid ? `?session=${encodeURIComponent(sid)}` : ''}`;
+  /**
+   * Desktop notification, one per session (a newer one replaces it). On Windows it is sent as VS Code
+   * itself and a click focuses this very window and opens the session (see core/desktopNotify).
+   * @param {string|undefined} sid undefined: a test alert, a click just brings the window forward
+   */
+  notifyDesktop(sid, title, body) {
+    const launchUri = desktopNotify.openUri({
+      scheme: vscode.env.uriScheme, extensionId: this.ctx.extension.id, sessionId: sid,
+      windowId: desktopNotify.windowIdFromLogPath(this.ctx.logUri?.fsPath),
+    });
+    const cmd = desktopNotify.notifyCommand(process.platform, {
+      title, body, launchUri, tag: sid || 'test', aumid: this.appUserModelId(), silent: !!this.cfg('sound.enabled'),
+    });
+    this.run(cmd, 'Desktop notification');
+  }
+
+  /** VS Code's Windows identity (product.json `win32AppUserModelId`), so the toast shows as VS Code. */
+  appUserModelId() {
+    if (this.aumid === undefined) {
+      try {
+        this.aumid = JSON.parse(fs.readFileSync(path.join(vscode.env.appRoot, 'product.json'), 'utf-8')).win32AppUserModelId || null;
+      } catch { this.aumid = null; }
+    }
+    return this.aumid || undefined;
   }
 
   isDnd() { return this.ctx.globalState.get('dnd', false); }
@@ -120,7 +142,7 @@ class Alerts {
       }
       if (this.cfg('notification.systemNotification') && !vscode.window.state.focused) {
         const body = this.cfg('notification.showDetails') ? message : (kind === 'done' ? 'Task complete' : 'Waiting for you');
-        this.run(sound.buildSystemNotificationCommand(process.platform, title, body, this.openUri(sid)), 'System notification');
+        this.notifyDesktop(sid, title, body);
       }
       if (this.cfg('notification.showMessage')) {
         const show = kind === 'attention' ? vscode.window.showWarningMessage : vscode.window.showInformationMessage;
@@ -264,7 +286,7 @@ class Alerts {
     this.playSound(kind, true);
     const title = kind === 'done' ? 'Claude finished (test)' : 'Claude needs your input (test)';
     if (this.cfg('sound.speak')) setTimeout(() => this.run(sound.buildSpeakCommand(process.platform, title), 'Speech'), 600);
-    if (this.cfg('notification.systemNotification')) this.run(sound.buildSystemNotificationCommand(process.platform, title, 'This is a test alert', this.openUri()), 'System notification');
+    if (this.cfg('notification.systemNotification')) this.notifyDesktop(undefined, title, 'This is a test alert');
     await this.push.sendTest(kind, title);
   }
 

@@ -13,6 +13,7 @@ const hooks = require('./hooks');
 const jsonFile = require('./jsonFile');
 const claims = require('./claims');
 const hookEvents = require('./core/hookEvents');
+const desktopNotify = require('./core/desktopNotify');
 const head = require('./core/transcriptHead');
 const { SessionStore } = require('./host/sessions');
 const { Terminals } = require('./host/terminals');
@@ -372,12 +373,12 @@ function activate(context) {
   events = new EventsWatcher(EVENTS_DIR, onHookEvent, out);
   keepAwake = new KeepAwake({ log: out });
   context.subscriptions.push(out, alerts, usage, pushService, keepAwake, { dispose: () => events.stop() });
-  // A clicked Windows toast opens vscode://<extension>/open?session=…; VS Code focuses a window and
-  // hands us the URI. Only sessions this window knows are opened, never resumed blindly.
+  // A clicked desktop notification opens vscode://<extension>/open?session=…&windowId=…: VS Code has
+  // already focused this window. Like Pi Desktop, a stale click (session gone) only brings the window
+  // forward; a session this window doesn't know is never resumed blindly.
   context.subscriptions.push(vscode.window.registerUriHandler({
     handleUri(uri) {
-      if (uri.path !== '/open') return;
-      const sid = new URLSearchParams(uri.query).get('session');
+      const sid = desktopNotify.parseOpenUri(uri);
       if (sid && (terminals.forSession(sid) || sessions.get(sid))) openSession(sid);
     },
   }));

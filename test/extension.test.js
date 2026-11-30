@@ -214,6 +214,23 @@ test('end to end', async (t) => {
     lookAway();
   });
 
+  await t.test('clicking the desktop notification opens the session; stale clicks do nothing', async () => {
+    await settle();
+    vscode.window.activeTerminal = undefined;
+    ask(tid1, 'S1', 'again');
+    stop(tid1, 'S1', { last_assistant_message: 'Done again.' });
+    await wait(600);
+    assert.ok(statusItems['claudeTerminal.bell'].visible);
+    calls.uriHandler.handleUri({ path: '/open', query: 'session=GONE&windowId=1' });
+    await wait(50);
+    assert.strictEqual(vscode.window.activeTerminal, undefined, 'an unknown session is not resumed');
+    calls.uriHandler.handleUri({ path: '/open', query: 'session=S1&windowId=1' });
+    await wait(50);
+    assert.strictEqual(vscode.window.activeTerminal, t1);
+    assert.ok(!statusItems['claudeTerminal.bell'].visible, 'the alert is acknowledged');
+    lookAway();
+  });
+
   await t.test('suppressed while looking at that exact session (and other windows stay quiet)', async () => {
     await settle();
     lookAt(t1);
