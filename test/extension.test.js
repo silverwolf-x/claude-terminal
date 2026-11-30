@@ -53,7 +53,7 @@ const vscode = {
   TreeItem: class { constructor(label) { this.label = label; } },
   TabInputTerminal: class {},
   Uri: { joinPath: (...p) => p.join('/'), file: (f) => ({ fsPath: f, scheme: 'file' }) },
-  env: { clipboard: { writeText: async (t) => { calls.clipboard = t; } } },
+  env: { uriScheme: 'vscode', clipboard: { writeText: async (t) => { calls.clipboard = t; } } },
   workspace: {
     workspaceFolders: [{ uri: { fsPath: WS } }],
     getConfiguration: (section) => {
@@ -73,6 +73,7 @@ const vscode = {
     onDidChangeWorkspaceFolders: onFoldersChanged.event,
   },
   window: {
+    registerUriHandler: (h) => { calls.uriHandler = h; return { dispose() {} }; },
     state: { focused: false },
     terminals,
     activeTerminal: undefined,
@@ -140,7 +141,7 @@ const settle = () => wait(1600);
 test('end to end', async (t) => {
   fs.mkdirSync(path.join(HOME, '.claude', 'projects'), { recursive: true });
   const api = ext.activate({
-    subscriptions: { push() {} }, extensionUri: '/ext',
+    subscriptions: { push() {} }, extensionUri: '/ext', extension: { id: 'cjnoname.claude-terminal' },
     globalState: { get: (k, d) => (k in state ? state[k] : d), update: async (k, v) => { state[k] = v; } },
     workspaceState: { get: (k, d) => (('ws.' + k) in state ? state['ws.' + k] : d), update: async (k, v) => { state['ws.' + k] = v; } },
     secrets: {

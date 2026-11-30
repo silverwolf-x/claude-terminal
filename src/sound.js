@@ -55,7 +55,8 @@ function buildSpeakCommand(platform, text) {
   return `spd-say ${shQuote(text)} 2>/dev/null || espeak ${shQuote(text)} 2>/dev/null || true`;
 }
 
-function buildSystemNotificationCommand(platform, title, message) {
+/** @param {string} [launchUri] Windows: opened when the toast is clicked (e.g. vscode://…) */
+function buildSystemNotificationCommand(platform, title, message, launchUri) {
   if (platform === 'darwin') {
     const esc = (s) => String(s).replace(/\\/g, '\\\\').replace(/"/g, '\\"');
     const script = `display notification "${esc(message)}" with title "${esc(title)}"`;
@@ -63,7 +64,8 @@ function buildSystemNotificationCommand(platform, title, message) {
   }
   if (platform === 'win32') {
     const xmlEsc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-    const xml = `<toast><visual><binding template="ToastGeneric"><text>${xmlEsc(title)}</text><text>${xmlEsc(message)}</text></binding></visual></toast>`;
+    const launch = launchUri ? ` activationType="protocol" launch="${xmlEsc(launchUri)}"` : '';
+    const xml = `<toast${launch}><visual><binding template="ToastGeneric"><text>${xmlEsc(title)}</text><text>${xmlEsc(message)}</text></binding></visual></toast>`;
     return psEncoded([
       '[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] > $null',
       '[Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType = WindowsRuntime] > $null',

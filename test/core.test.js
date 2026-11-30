@@ -79,6 +79,9 @@ test('notification command escapes quotes', () => {
   const c = sound.buildSystemNotificationCommand('darwin', 'It "works"', "it's");
   assert.ok(c.startsWith('osascript -e '));
   assert.ok(c.includes('\\"works\\"'));
+  const win = sound.buildSystemNotificationCommand('win32', 'T', 'M', 'vscode://cjnoname.claude-terminal/open?session=a&b');
+  const script = Buffer.from(/-EncodedCommand (\S+)/.exec(win)[1], 'base64').toString('utf16le');
+  assert.ok(script.includes('<toast activationType="protocol" launch="vscode://cjnoname.claude-terminal/open?session=a&amp;b">'), 'a click opens VS Code at the session');
 });
 
 // ── push ──

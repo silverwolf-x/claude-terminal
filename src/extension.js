@@ -372,6 +372,15 @@ function activate(context) {
   events = new EventsWatcher(EVENTS_DIR, onHookEvent, out);
   keepAwake = new KeepAwake({ log: out });
   context.subscriptions.push(out, alerts, usage, pushService, keepAwake, { dispose: () => events.stop() });
+  // A clicked Windows toast opens vscode://<extension>/open?session=…; VS Code focuses a window and
+  // hands us the URI. Only sessions this window knows are opened, never resumed blindly.
+  context.subscriptions.push(vscode.window.registerUriHandler({
+    handleUri(uri) {
+      if (uri.path !== '/open') return;
+      const sid = new URLSearchParams(uri.query).get('session');
+      if (sid && (terminals.forSession(sid) || sessions.get(sid))) openSession(sid);
+    },
+  }));
 
   tree = new SessionsProvider({
     sessions: sessions.map,

@@ -39,6 +39,11 @@ class Alerts {
     this.treeView = null;
   }
 
+  /** Clicking a Windows toast opens this; the extension's URI handler jumps to the session. */
+  openUri(sid) {
+    return `${vscode.env.uriScheme}://${this.ctx.extension.id}/open${sid ? `?session=${encodeURIComponent(sid)}` : ''}`;
+  }
+
   isDnd() { return this.ctx.globalState.get('dnd', false); }
   isQuiet() { return this.isDnd() || util.inQuietHours(this.cfg('notification.quietHours')); }
   pushMuted() { return this.isDnd() || (this.cfg('push.respectQuietHours') && util.inQuietHours(this.cfg('notification.quietHours'))); }
@@ -115,7 +120,7 @@ class Alerts {
       }
       if (this.cfg('notification.systemNotification') && !vscode.window.state.focused) {
         const body = this.cfg('notification.showDetails') ? message : (kind === 'done' ? 'Task complete' : 'Waiting for you');
-        this.run(sound.buildSystemNotificationCommand(process.platform, title, body), 'System notification');
+        this.run(sound.buildSystemNotificationCommand(process.platform, title, body, this.openUri(sid)), 'System notification');
       }
       if (this.cfg('notification.showMessage')) {
         const show = kind === 'attention' ? vscode.window.showWarningMessage : vscode.window.showInformationMessage;
@@ -259,7 +264,7 @@ class Alerts {
     this.playSound(kind, true);
     const title = kind === 'done' ? 'Claude finished (test)' : 'Claude needs your input (test)';
     if (this.cfg('sound.speak')) setTimeout(() => this.run(sound.buildSpeakCommand(process.platform, title), 'Speech'), 600);
-    if (this.cfg('notification.systemNotification')) this.run(sound.buildSystemNotificationCommand(process.platform, title, 'This is a test alert'), 'System notification');
+    if (this.cfg('notification.systemNotification')) this.run(sound.buildSystemNotificationCommand(process.platform, title, 'This is a test alert', this.openUri()), 'System notification');
     await this.push.sendTest(kind, title);
   }
 
