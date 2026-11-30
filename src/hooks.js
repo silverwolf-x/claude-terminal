@@ -1,11 +1,25 @@
-// Optional Claude Code hooks for exact event detection.
+// Claude Code hooks — the only source of alerts.
 // Each hook invocation writes ONE file into an events directory (temp file + rename, so
 // concurrent hooks never interleave). Every VS Code window reads new files; old files are
 // garbage-collected after a while. `tid` identifies the VS Code terminal (CLAUDE_TERMINAL_ID).
 const { psEncoded } = require('./sound');
+const { ASK_MATCHER } = require('./core/hookEvents');
 
 const HOOK_MARKER = 'claude-terminal-events';
-const HOOK_EVENTS = ['SessionStart', 'UserPromptSubmit', 'Notification', 'Stop'];
+/**
+ * Hooks we install. Tool hooks are scoped by `matcher` to the two tools that wait for the user, so
+ * ordinary tool calls never pay for a hook process.
+ * @type {{event: string, matcher?: string}[]}
+ */
+const HOOK_SPECS = [
+  { event: 'SessionStart' },
+  { event: 'UserPromptSubmit' },
+  { event: 'Notification' },
+  { event: 'Stop' },
+  { event: 'PreToolUse', matcher: ASK_MATCHER },
+  { event: 'PostToolUse', matcher: ASK_MATCHER },
+];
+const HOOK_EVENTS = HOOK_SPECS.map((s) => s.event);
 
 /**
  * The command is home-relative ($HOME / %USERPROFILE%) so a settings.json synced between machines
@@ -51,15 +65,17 @@ function isOurs(cmd) {
 function hooksStatus(settings, platform) {
   const hooks = settings?.hooks;
   if (!hooks || typeof hooks !== 'object') return 'none';
-  const commandsOf = (arr) => (Array.isArray(arr) ? arr : []).flatMap((m) => (m?.hooks || []).map((h) => h?.command));
-  const anyOurs = Object.values(hooks).some((arr) => commandsOf(arr).some(isOurs));
+  const groups = (arr) => (Array.isArray(arr) ? arr : []).filter((g) => g && typeof g === 'object');
+  const oursIn = (g) => (Array.isArray(g.hooks) ? g.hooks : []).map((h) => h?.command).filter(isOurs);
+  const anyOurs = Object.values(hooks).some((arr) => groups(arr).some((g) => oursIn(g).length));
   if (!anyOurs) return 'none';
   const expected = hookCommand(platform);
-  const complete = HOOK_EVENTS.every((ev) => {
-    const ours = commandsOf(hooks[ev]).filter(isOurs);
-    return ours.length === 1 && ours[0] === expected;
+  const complete = HOOK_SPECS.every(({ event, matcher }) => {
+    const mine = groups(hooks[event]).filter((g) => oursIn(g).length);
+    return mine.length === 1 && oursIn(mine[0]).length === 1 && oursIn(mine[0])[0] === expected
+      && (mine[0].matcher || '') === (matcher || '');
   });
-  const stray = Object.keys(hooks).some((ev) => !HOOK_EVENTS.includes(ev) && commandsOf(hooks[ev]).some(isOurs));
+  const stray = Object.keys(hooks).some((ev) => !HOOK_EVENTS.includes(ev) && groups(hooks[ev]).some((g) => oursIn(g).length));
   return complete && !stray ? 'current' : 'outdated';
 }
 
@@ -81,8 +97,9 @@ function addHooks(settings, platform) {
   const s = removeHooks(settings);
   s.hooks = s.hooks || {};
   const command = hookCommand(platform);
-  for (const ev of HOOK_EVENTS) {
-    s.hooks[ev] = [...(s.hooks[ev] || []), { hooks: [{ type: 'command', command }] }];
+  for (const { event, matcher } of HOOK_SPECS) {
+    const group = matcher ? { matcher, hooks: [{ type: 'command', command }] } : { hooks: [{ type: 'command', command }] };
+    s.hooks[event] = [...(Array.isArray(s.hooks[event]) ? s.hooks[event] : []), group];
   }
   return s;
 }
@@ -96,14 +113,4 @@ function parseHookLine(line) {
   return null;
 }
 
-/**
- * Background tasks (Monitors, background shells) still running when a Stop hook fired. Newer Claude
- * Code versions list them in `background_tasks`; each one may wake Claude up again with a
- * `<task-notification>` turn, so a stop with running tasks is not necessarily the end of the work.
- */
-function runningBackgroundTasks(ev) {
-  const list = Array.isArray(ev?.background_tasks) ? ev.background_tasks : [];
-  return list.filter((t) => t && (t.status === undefined || t.status === 'running' || t.status === 'pending')).length;
-}
-
-module.exports = { HOOK_MARKER, HOOK_EVENTS, hookCommand, hooksStatus, addHooks, removeHooks, parseHookLine, isOurs, runningBackgroundTasks };
+module.exports = { HOOK_MARKER, HOOK_SPECS, HOOK_EVENTS, hookCommand, hooksStatus, addHooks, removeHooks, parseHookLine, isOurs };

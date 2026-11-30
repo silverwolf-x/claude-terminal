@@ -1,0 +1,106 @@
+// Pure interpretation of Claude Code hook events: what one event means for its session and which
+// alert (if any) it raises. No I/O, no timers, no vscode — the host applies the result.
+const { summarize } = require('../util');
+
+/** Tools whose call means Claude is waiting for the user (question / plan review). */
+const ASK_TOOLS = ['AskUserQuestion', 'ExitPlanMode'];
+const ASK_MATCHER = ASK_TOOLS.join('|');
+
+/**
+ * Text Claude Code injects as a user turn on its own, e.g. a background task finishing or a
+ * Monitor emitting an event (`<task-notification>…`). Such turns are not the human talking.
+ */
+function isAutoPromptText(text) {
+  return /^\s*<task-notification>/.test(String(text || ''));
+}
+
+/**
+ * Background tasks (Monitors, background shells) still running when a Stop hook fired. Each may
+ * wake Claude up again with a `<task-notification>` turn, so a stop with running tasks is not
+ * necessarily the end of the work. Older Claude Code versions don't send the field: 0.
+ */
+function runningBackgroundTasks(ev) {
+  const list = Array.isArray(ev?.background_tasks) ? ev.background_tasks : [];
+  return list.filter((t) => t && (t.status === undefined || t.status === 'running' || t.status === 'pending')).length;
+}
+
+function askMessage(ev) {
+  if (ev.tool_name === 'ExitPlanMode') return 'Plan ready for review';
+  const i = ev.tool_input || {};
+  const q = i.questions?.[0]?.question || i.question;
+  return q ? summarize('Question: ' + q) : 'Claude has a question';
+}
+
+/**
+ * @typedef {{turnOpen?: boolean, turnHuman?: boolean, turnAuto?: boolean, promptAt?: number, humanPromptAt?: number}} Turn
+ *   Per-session turn bookkeeping, mutated by `reduce`.
+ * @typedef {{kind: 'done'|'attention', message: string, durationMs?: number}} Alert
+ * @typedef {{
+ *   status?: 'idle'|'running'|'done'|'attention',
+ *   alert?: Alert,
+ *   hold?: Alert & {running: number},
+ *   ack?: boolean,
+ *   title?: string,
+ * }} Effect
+ *   alert: raise now. hold: a background-task turn ended — raise later unless Claude resumes.
+ *   ack: the user (or Claude) moved on — clear this session's pending alert and any hold.
+ */
+
+/**
+ * Apply one hook event to a session's turn state.
+ * @param {Turn} turn
+ * @param {object} ev hook payload (`hook_event_name`, …)
+ * @param {number} now
+ * @returns {Effect}
+ */
+function reduce(turn, ev, now) {
+  switch (ev?.hook_event_name) {
+    case 'SessionStart':
+      turn.turnOpen = false;
+      return { status: 'idle', ack: true };
+
+    case 'UserPromptSubmit': {
+      const auto = isAutoPromptText(ev.prompt);
+      if (!turn.turnOpen) { turn.turnOpen = true; turn.turnHuman = false; turn.turnAuto = false; }
+      if (auto) turn.turnAuto = true;
+      else { turn.turnHuman = true; turn.humanPromptAt = now; }
+      turn.promptAt = now;
+      return { status: 'running', ack: true, title: !auto && ev.prompt ? summarize(ev.prompt, 70) : undefined };
+    }
+
+    case 'Stop': {
+      if (ev.stop_hook_active) return {};
+      // Only a turn we saw start entirely from task notifications counts as automatic; a window
+      // that missed the start (e.g. opened mid-turn) treats it as a normal turn and alerts.
+      const autoTurn = !!turn.turnAuto && !turn.turnHuman;
+      turn.turnOpen = false;
+      const message = summarize(ev.last_assistant_message || '');
+      const running = runningBackgroundTasks(ev);
+      if (autoTurn && running > 0) {
+        const since = turn.humanPromptAt || turn.promptAt;
+        return { status: 'running', hold: { kind: 'done', message, running, durationMs: since ? now - since : undefined } };
+      }
+      return { status: 'done', alert: { kind: 'done', message, durationMs: turn.promptAt ? now - turn.promptAt : undefined } };
+    }
+
+    case 'Notification': {
+      const type = ev.notification_type || '';
+      // idle_prompt repeats "waiting for input" 60 s after every stop; auth_success is not a request
+      if (type === 'idle_prompt' || type === 'auth_success') return {};
+      return { status: 'attention', alert: { kind: 'attention', message: summarize(ev.message || 'Claude needs your attention') } };
+    }
+
+    case 'PreToolUse':
+      if (!ASK_TOOLS.includes(ev.tool_name)) return {};
+      return { status: 'attention', alert: { kind: 'attention', message: askMessage(ev) } };
+
+    case 'PostToolUse':
+      if (!ASK_TOOLS.includes(ev.tool_name)) return {};
+      return { status: 'running', ack: true }; // the question was answered / the plan approved
+
+    default:
+      return {};
+  }
+}
+
+module.exports = { ASK_TOOLS, ASK_MATCHER, isAutoPromptText, runningBackgroundTasks, reduce };

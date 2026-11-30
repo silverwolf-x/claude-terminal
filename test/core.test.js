@@ -5,8 +5,8 @@ const os = require('os');
 const path = require('path');
 
 const util = require('../src/util');
-const transcript = require('../src/transcript');
-const permissions = require('../src/permissions');
+const hookEvents = require('../src/core/hookEvents');
+const transcriptHead = require('../src/core/transcriptHead');
 const sound = require('../src/sound');
 const push = require('../src/push');
 const hooks = require('../src/hooks');
@@ -20,7 +20,6 @@ const write = (name, entries) => {
   return f;
 };
 const user = (text, t = '2026-01-01T10:00:00Z') => ({ type: 'user', uuid: 'u' + Math.random(), timestamp: t, sessionId: 'S', cwd: '/w/proj', message: { role: 'user', content: text } });
-const asst = (stop, content, t = '2026-01-01T10:01:00Z') => ({ type: 'assistant', uuid: 'a' + Math.random(), timestamp: t, sessionId: 'S', cwd: '/w/proj', message: { stop_reason: stop, content } });
 
 // ── util ──
 test('formatDuration', () => {
@@ -65,128 +64,6 @@ test('isPathInside', () => {
   assert.ok(!util.isPathInside('/a/bc', '/a/b', 'linux'));
 });
 
-// ── transcript ──
-test('done detection skips trailing metadata lines', () => {
-  const f = write('done.jsonl', [user('fix the bug'), asst('end_turn', [{ type: 'text', text: 'Fixed it.' }]), { type: 'last-prompt' }, { type: 'permission-mode', permissionMode: 'default' }]);
-  const a = transcript.analyze(transcript.readTail(f));
-  assert.strictEqual(a.status, 'done');
-  assert.strictEqual(a.message, 'Fixed it.');
-  assert.strictEqual(a.lastAt - a.lastPromptAt, 60000);
-  assert.strictEqual(a.permissionMode, 'default');
-});
-
-test('tool_result is not a real prompt', () => {
-  const f = write('tool.jsonl', [
-    user('run tests'),
-    asst('tool_use', [{ type: 'tool_use', name: 'Bash', input: { command: 'npm test' } }]),
-    { ...user(''), message: { role: 'user', content: [{ type: 'tool_result', content: 'ok' }] } },
-  ]);
-  const a = transcript.analyze(transcript.readTail(f));
-  assert.strictEqual(a.status, 'running');
-  assert.strictEqual(a.lastPromptText, 'run tests');
-});
-
-test('AskUserQuestion / ExitPlanMode are attention', () => {
-  const q = transcript.analyze([asst('tool_use', [{ type: 'tool_use', name: 'AskUserQuestion', input: { questions: [{ question: 'Which DB?' }] } }])]);
-  assert.strictEqual(q.status, 'ask');
-  assert.match(q.message, /Which DB/);
-  const p = transcript.analyze([asst('tool_use', [{ type: 'tool_use', name: 'ExitPlanMode', input: {} }])]);
-  assert.strictEqual(p.status, 'ask');
-});
-
-test('interrupt and sidechain', () => {
-  assert.strictEqual(transcript.analyze([asst('tool_use', []), user('[Request interrupted by user]')]).status, 'interrupted');
-  const side = { ...asst('end_turn', [{ type: 'text', text: 'sub' }]), isSidechain: true };
-  assert.strictEqual(transcript.analyze([user('hi'), side]).status, 'running');
-});
-
-test('readTail drops partial first line', () => {
-  const big = [];
-  for (let i = 0; i < 200; i++) big.push(user('x'.repeat(100)));
-  big.push(asst('end_turn', [{ type: 'text', text: 'end' }]));
-  const f = write('big.jsonl', big);
-  const a = transcript.analyze(transcript.readTail(f, 4096));
-  assert.strictEqual(a.status, 'done');
-});
-
-test('readRecent finds the last message behind large bookkeeping lines (Claude Code 2.1+)', () => {
-  const blob = (n) => ({ type: 'attachment', attachment: 'x'.repeat(n) });
-  const f = write('heavy.jsonl', [user('go'), asst('end_turn', [{ type: 'text', text: 'Done.' }]), blob(60000), { type: 'api-request-shape', s: 'y'.repeat(150000) }, blob(120000), { type: 'cost-state' }]);
-  assert.strictEqual(transcript.analyze(transcript.readTail(f)).status, 'unknown', 'a fixed 256 KB window misses it');
-  const a = transcript.analyze(transcript.readRecent(f));
-  assert.strictEqual(a.status, 'done');
-  assert.strictEqual(a.message, 'Done.');
-});
-
-test('session title from first prompt / slash command', () => {
-  const f = write('title.jsonl', [{ type: 'permission-mode' }, user('<command-name>/review</command-name><command-args>PR 12</command-args>'), user('second')]);
-  assert.strictEqual(transcript.sessionTitle(f), '/review PR 12');
-});
-
-// ── permissions ──
-const rules = (o = {}) => ({ allow: [], deny: [], ask: [], defaultMode: null, additionalDirectories: [], ...o });
-const tool = (name, input) => ({ type: 'tool_use', name, input });
-const ctx = (r, mode = 'default') => ({ mode, rules: r, cwd: '/w/proj', home: '/home/me' });
-
-test('bash allow rules (legacy :* and glob)', () => {
-  const r = rules({ allow: ['Bash(npm run check*)', 'Bash(git log:*)'] });
-  assert.strictEqual(permissions.classify(tool('Bash', { command: 'npm run check' }), ctx(r)), 'allow');
-  assert.strictEqual(permissions.classify(tool('Bash', { command: 'git log --oneline' }), ctx(r)), 'allow');
-  assert.strictEqual(permissions.classify(tool('Bash', { command: 'rm -rf build' }), ctx(r)), 'ask');
-  assert.strictEqual(permissions.classify(tool('Bash', { command: 'ls -la' }), ctx(r)), 'unknown');
-});
-
-test('deny beats allow; bypass mode allows', () => {
-  const r = rules({ allow: ['Bash'], deny: ['Bash(curl:*)'] });
-  assert.strictEqual(permissions.classify(tool('Bash', { command: 'curl x' }), ctx(r)), 'deny');
-  assert.strictEqual(permissions.classify(tool('Bash', { command: 'make' }), ctx(rules(), 'bypassPermissions')), 'allow');
-});
-
-test('edits depend on mode and location', () => {
-  const inside = tool('Edit', { file_path: '/w/proj/a.js' });
-  const outside = tool('Write', { file_path: '/etc/hosts' });
-  assert.strictEqual(permissions.classify(inside, ctx(rules())), 'ask');
-  assert.strictEqual(permissions.classify(inside, ctx(rules(), 'acceptEdits')), 'allow');
-  assert.strictEqual(permissions.classify(outside, ctx(rules(), 'acceptEdits')), 'ask');
-  assert.strictEqual(permissions.classify(tool('Edit', { file_path: '/w/proj/src/x.ts' }), ctx(rules({ allow: ['Edit(src/**)'] }))), 'allow');
-});
-
-test('reads inside cwd are allowed; mcp and webfetch ask', () => {
-  assert.strictEqual(permissions.classify(tool('Read', { file_path: '/w/proj/a' }), ctx(rules())), 'allow');
-  assert.strictEqual(permissions.classify(tool('Grep', { pattern: 'x' }), ctx(rules())), 'allow');
-  assert.strictEqual(permissions.classify(tool('Read', { file_path: '/other/a' }), ctx(rules())), 'unknown');
-  assert.strictEqual(permissions.classify(tool('mcp__github__create_issue', {}), ctx(rules())), 'ask');
-  assert.strictEqual(permissions.classify(tool('mcp__github__create_issue', {}), ctx(rules({ allow: ['mcp__github'] }))), 'allow');
-  assert.strictEqual(permissions.classify(tool('WebFetch', { url: 'https://docs.x.com/a' }), ctx(rules({ allow: ['WebFetch(domain:x.com)'] }))), 'allow');
-});
-
-test('newer permission modes: auto, dontAsk, manual', () => {
-  const bash = tool('Bash', { command: 'rm -rf build' });
-  assert.strictEqual(permissions.classify(bash, ctx(rules(), 'auto')), 'unknown', 'auto: classifier decides');
-  assert.strictEqual(permissions.classify(tool('Edit', { file_path: '/w/proj/a' }), ctx(rules(), 'auto')), 'unknown');
-  assert.strictEqual(permissions.classify(bash, ctx(rules({ allow: ['Bash(rm:*)'] }), 'auto')), 'allow');
-  assert.strictEqual(permissions.classify(bash, ctx(rules(), 'dontAsk')), 'deny', 'dontAsk never prompts');
-  assert.strictEqual(permissions.classify(bash, ctx(rules(), 'manual')), 'ask', 'manual = default');
-});
-
-test('classifyAll picks the most blocking verdict', () => {
-  const r = rules();
-  assert.strictEqual(permissions.classifyAll([tool('Read', { file_path: '/w/proj/a' }), tool('Bash', { command: 'rm x' })], ctx(r)), 'ask');
-  assert.strictEqual(permissions.classifyAll([tool('Read', { file_path: '/w/proj/a' })], ctx(r)), 'allow');
-});
-
-test('loadRules merges user + project settings', () => {
-  const home = path.join(tmp, 'home');
-  const cwd = path.join(tmp, 'proj');
-  fs.mkdirSync(path.join(home, '.claude'), { recursive: true });
-  fs.mkdirSync(path.join(cwd, '.claude'), { recursive: true });
-  fs.writeFileSync(path.join(home, '.claude', 'settings.json'), JSON.stringify({ permissions: { allow: ['Bash(a)'] } }));
-  fs.writeFileSync(path.join(cwd, '.claude', 'settings.local.json'), JSON.stringify({ permissions: { allow: ['Bash(b)'], defaultMode: 'acceptEdits' } }));
-  const r = permissions.loadRules(cwd, home);
-  assert.deepStrictEqual(r.allow, ['Bash(a)', 'Bash(b)']);
-  assert.strictEqual(r.defaultMode, 'acceptEdits');
-});
-
 // ── sound ──
 test('sound commands per platform', () => {
   assert.match(sound.buildPlayCommand({ platform: 'darwin', kind: 'done', name: 'Hero', volume: 0.5 }), /afplay -v 0\.50 '\/System\/Library\/Sounds\/Hero\.aiff'/);
@@ -211,8 +88,10 @@ test('push request builders', () => {
   assert.strictEqual(ntfy.url, 'https://ntfy.sh');
   assert.strictEqual(JSON.parse(ntfy.init.body).topic, 'abc');
   assert.strictEqual(push.buildPushRequest({ provider: 'ntfy' }, n), null);
-  const tg = push.buildPushRequest({ provider: 'telegram', telegramBotToken: 'K', telegramChatId: '1' }, n);
-  assert.strictEqual(tg.url, 'https://api.telegram.org/botK/sendMessage');
+  const wh = push.buildPushRequest({ provider: 'webhook', webhookUrl: 'https://x/hook' }, n);
+  assert.strictEqual(JSON.parse(wh.init.body).source, 'claude-terminal');
+  assert.strictEqual(push.buildPushRequest({ provider: 'telegram', telegramBotToken: 'K', telegramChatId: '1' }, n), null, 'removed providers are not configured');
+  assert.deepStrictEqual(push.PROVIDERS, ['ntfy', 'webhook']);
   assert.strictEqual(push.buildPushRequest({ provider: 'none' }, n), null);
 });
 
@@ -266,6 +145,21 @@ test('windows hook commands are recognised through base64', () => {
 test('malformed hooks sections do not crash', () => {
   assert.strictEqual(hooks.hooksStatus({ hooks: { Stop: 'nope', X: [null] } }, 'darwin', EV_DIR), 'none');
   assert.doesNotThrow(() => hooks.removeHooks({ hooks: { Stop: 'nope' } }));
+});
+
+test('tool hooks are matcher-scoped to the tools that wait for you; 2.x installs are outdated', () => {
+  const s = hooks.addHooks({}, 'darwin');
+  assert.deepStrictEqual(s.hooks.PreToolUse.map((g) => g.matcher), ['AskUserQuestion|ExitPlanMode']);
+  assert.deepStrictEqual(s.hooks.PostToolUse.map((g) => g.matcher), ['AskUserQuestion|ExitPlanMode']);
+  assert.strictEqual(s.hooks.Stop[0].matcher, undefined);
+  const widened = JSON.parse(JSON.stringify(s));
+  widened.hooks.PreToolUse[0].matcher = '*';
+  assert.strictEqual(hooks.hooksStatus(widened, 'darwin'), 'outdated', 'a hook on every tool call would be far too costly');
+  const v2 = JSON.parse(JSON.stringify(s));
+  delete v2.hooks.PreToolUse;
+  delete v2.hooks.PostToolUse;
+  assert.strictEqual(hooks.hooksStatus(v2, 'darwin'), 'outdated');
+  assert.strictEqual(hooks.hooksStatus(hooks.addHooks(v2, 'darwin'), 'darwin'), 'current');
 });
 
 test('posix hook writes one complete file per event, even under concurrency', async () => {
@@ -385,15 +279,6 @@ test('usage tracker reads incrementally and resets at midnight', async () => {
   assert.strictEqual(tr.files.get(f).offset, fs.statSync(f).size, 'only new bytes are read');
   fs.utimesSync(f, new Date(2030, 0, 3, 1), new Date(2030, 0, 3, 1));
   assert.strictEqual((await tr.compute(new Date(2030, 0, 3, 9))).output, 0, 'new day starts at zero');
-});
-
-test('multi-tool messages: every tool_use of the trailing message is classified', () => {
-  const mk = (block, id = 'msg1') => ({ type: 'assistant', uuid: 'a' + Math.random(), message: { id, stop_reason: 'tool_use', content: [block] } });
-  const a = transcript.analyze([user('go'), mk(tool('Bash', { command: 'rm -rf x' })), mk(tool('Read', { file_path: '/w/proj/a' }))]);
-  assert.strictEqual(a.toolBlocks.length, 2);
-  assert.strictEqual(permissions.classifyAll(a.toolBlocks, ctx(rules())), 'ask');
-  const b = transcript.analyze([mk(tool('Bash', { command: 'rm' }), 'old'), user('ok'), mk(tool('Read', { file_path: '/w/proj/a' }), 'new')]);
-  assert.strictEqual(b.toolBlocks.length, 1, 'does not reach into earlier messages');
 });
 
 test('notify-send cannot be fed options through the message', () => {
@@ -529,34 +414,85 @@ test('price book: caches downloads, refreshes daily, keeps the old table on fail
   assert.strictEqual(await empty.refresh('u'), false, 'a snapshot without Claude models is rejected');
 });
 
-// ── background task turns ──
+// ── hook events (the only alert source) ──
+const reduceAll = (events, t0 = 1000) => {
+  const turn = {};
+  return events.map((ev, i) => hookEvents.reduce(turn, ev, t0 + i * 1000));
+};
 const note = (status = '') => `<task-notification>\n<task-id>m1</task-id>\n${status ? `<status>${status}</status>\n` : ''}<summary>Monitor event: "probe"</summary>\n</task-notification>`;
-const auto = (status) => ({ ...user(note(status)), origin: { kind: 'task-notification', producer: 'session-task' } });
+const UP = (prompt) => ({ hook_event_name: 'UserPromptSubmit', prompt });
+const STOP = (extra = {}) => ({ hook_event_name: 'Stop', last_assistant_message: 'Done.\nAll tests pass.', ...extra });
+const RUNNING = [{ id: 'm1', type: 'monitor', status: 'running' }];
 
-test('turns started only by task notifications are automatic; any human prompt makes it a real turn', () => {
-  const a = transcript.analyze([user('run the probe'), asst('end_turn', [{ type: 'text', text: 'Started.' }]), auto(), asst('end_turn', [{ type: 'text', text: 'Waiting.' }])]);
-  assert.strictEqual(a.status, 'done');
-  assert.strictEqual(a.autoTurn, true);
-  assert.strictEqual(a.backgroundRunning, true, 'monitor events mean the task is still alive');
-  assert.strictEqual(a.lastPromptText, 'run the probe', 'notifications are not prompts');
-  const finished = transcript.analyze([user('go'), asst('end_turn', [{ type: 'text', text: 'ok' }]), auto('completed'), asst('end_turn', [{ type: 'text', text: 'All done.' }])]);
-  assert.strictEqual(finished.autoTurn, true);
-  assert.strictEqual(finished.backgroundRunning, false, 'final status: the task ended');
-  const mixed = transcript.analyze([auto(), user('also do X'), asst('end_turn', [{ type: 'text', text: 'ok' }])]);
-  assert.strictEqual(mixed.autoTurn, false);
-  const human = transcript.analyze([auto(), asst('end_turn', [{ type: 'text', text: 'ok' }]), user('next'), asst('end_turn', [{ type: 'text', text: 'ok' }])]);
-  assert.strictEqual(human.autoTurn, false, 'flags reset per turn');
-  const textOnly = transcript.analyze([user(note()), asst('end_turn', [{ type: 'text', text: 'ok' }])]);
-  assert.strictEqual(textOnly.backgroundRunning, true, 'recognised by text when origin is missing');
-  assert.strictEqual(transcript.isRealPrompt(auto()), false);
-  assert.strictEqual(transcript.isAutoPromptText(note()), true);
-  assert.strictEqual(transcript.isAutoPromptText('please explain <task-notification>'), false);
+test('a turn you started ends with a done alert: message from the Stop payload, duration from the prompt', () => {
+  const [up, stop] = reduceAll([UP('refactor auth'), STOP()]);
+  assert.deepStrictEqual(up, { status: 'running', ack: true, title: 'refactor auth' });
+  assert.deepStrictEqual(stop, { status: 'done', alert: { kind: 'done', message: 'Done. All tests pass.', durationMs: 1000 } });
+  assert.deepStrictEqual(hookEvents.reduce({}, STOP({ stop_hook_active: true }), 0), {}, 'a Stop hook continuing the turn is not a finish');
 });
 
-test('running background tasks from the Stop hook payload', () => {
-  assert.strictEqual(hooks.runningBackgroundTasks({}), 0);
-  assert.strictEqual(hooks.runningBackgroundTasks({ background_tasks: [] }), 0);
-  assert.strictEqual(hooks.runningBackgroundTasks({ background_tasks: [{ status: 'running' }, { status: 'completed' }, { status: 'pending' }, null] }), 2);
+test('background task turns are held while tasks run; your own turns always alert', () => {
+  const fx = reduceAll([UP('run the probe'), STOP({ background_tasks: RUNNING }), UP(note()), STOP({ background_tasks: RUNNING })]);
+  assert.strictEqual(fx[1].alert.kind, 'done', 'started by you → alert even with tasks running');
+  assert.strictEqual(fx[2].title, undefined, 'notifications are not titles');
+  assert.ok(!fx[3].alert && fx[3].hold, 'automatic turn with running tasks → hold');
+  assert.strictEqual(fx[3].hold.running, 1);
+  assert.strictEqual(fx[3].hold.durationMs, 3000, 'duration counts from your last prompt');
+  const finished = reduceAll([UP(note('completed')), STOP({ background_tasks: [] })]);
+  assert.strictEqual(finished[1].alert.kind, 'done', 'no task left → a real finish');
+  const mixed = reduceAll([UP(note()), UP('also do X'), STOP({ background_tasks: RUNNING })]);
+  assert.strictEqual(mixed[2].alert.kind, 'done', 'a human prompt in the turn makes it a real turn');
+  const unseen = hookEvents.reduce({}, STOP({ background_tasks: RUNNING }), 0);
+  assert.strictEqual(unseen.alert.kind, 'done', 'a turn whose start we missed alerts normally');
+});
+
+test('needs-input events: permission prompts and questions alert; idle reminders do not; answers acknowledge', () => {
+  const perm = hookEvents.reduce({}, { hook_event_name: 'Notification', notification_type: 'permission_prompt', message: 'Claude needs your permission to use Bash' }, 0);
+  assert.deepStrictEqual(perm.alert, { kind: 'attention', message: 'Claude needs your permission to use Bash' });
+  for (const t of ['idle_prompt', 'auth_success']) assert.deepStrictEqual(hookEvents.reduce({}, { hook_event_name: 'Notification', notification_type: t }, 0), {});
+  const q = hookEvents.reduce({}, { hook_event_name: 'PreToolUse', tool_name: 'AskUserQuestion', tool_input: { questions: [{ question: 'Which DB?' }] } }, 0);
+  assert.strictEqual(q.alert.message, 'Question: Which DB?');
+  assert.strictEqual(hookEvents.reduce({}, { hook_event_name: 'PreToolUse', tool_name: 'ExitPlanMode' }, 0).alert.message, 'Plan ready for review');
+  assert.deepStrictEqual(hookEvents.reduce({}, { hook_event_name: 'PreToolUse', tool_name: 'Bash' }, 0), {}, 'ordinary tools never alert');
+  assert.deepStrictEqual(hookEvents.reduce({}, { hook_event_name: 'PostToolUse', tool_name: 'AskUserQuestion' }, 0), { status: 'running', ack: true });
+  assert.deepStrictEqual(hookEvents.reduce({}, { hook_event_name: 'SessionStart', source: 'startup' }, 0), { status: 'idle', ack: true });
+  assert.deepStrictEqual(hookEvents.reduce({}, { hook_event_name: 'Mystery' }, 0), {});
+});
+
+test('task notification text and background task counting', () => {
+  assert.ok(hookEvents.isAutoPromptText(note()));
+  assert.ok(!hookEvents.isAutoPromptText('please explain <task-notification>'));
+  assert.strictEqual(hookEvents.runningBackgroundTasks({}), 0);
+  assert.strictEqual(hookEvents.runningBackgroundTasks({ background_tasks: [] }), 0);
+  assert.strictEqual(hookEvents.runningBackgroundTasks({ background_tasks: [{ status: 'running' }, { status: 'completed' }, { status: 'pending' }, null] }), 2);
+});
+
+// ── transcript heads (session list only) ──
+test('transcript head: title, cwd, branch; notifications, tool results and slash commands handled', async () => {
+  const f = write('head.jsonl', [
+    { type: 'permission-mode' },
+    { ...user(note()), origin: { kind: 'task-notification' } },
+    { ...user([{ type: 'tool_result', content: 'x' }]) },
+    { ...user('<command-name>/review</command-name><command-args>PR 12</command-args>'), gitBranch: 'main', entrypoint: 'cli' },
+    user('second'),
+  ]);
+  const d = transcriptHead.describe(await transcriptHead.readHead(f));
+  assert.strictEqual(d.title, '/review PR 12');
+  assert.strictEqual(d.cwd, '/w/proj');
+  assert.strictEqual(d.branch, 'main');
+  assert.strictEqual(d.sessionId, 'S');
+  assert.strictEqual(d.nonInteractive, false);
+  const summary = transcriptHead.describe([{ type: 'summary', summary: 'Fix login' }, user('hello')]);
+  assert.strictEqual(summary.title, 'Fix login');
+  assert.ok(transcriptHead.describe([{ ...user('q'), entrypoint: 'sdk-cli' }]).nonInteractive, 'claude -p / SDK runs');
+  assert.deepStrictEqual(await transcriptHead.readHead(path.join(tmp, 'missing.jsonl')), []);
+});
+
+test('transcript head reads only the start and drops a cut-off last line', async () => {
+  const f = write('big.jsonl', [user('first'), user('x'.repeat(100 * 1024))]);
+  const entries = await transcriptHead.readHead(f, 4096);
+  assert.strictEqual(entries.length, 1);
+  assert.deepStrictEqual(transcriptHead.readHeadSync(f, 4096).length, 1);
 });
 
 test.after(() => fs.rmSync(tmp, { recursive: true, force: true }));

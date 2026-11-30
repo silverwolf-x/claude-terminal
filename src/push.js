@@ -1,4 +1,6 @@
-// Mobile / remote push: ntfy, Bark, Telegram or a generic webhook.
+// Phone / remote push: ntfy or a generic webhook (which also covers Bark, Telegram, Slack… bridges).
+
+const PROVIDERS = ['ntfy', 'webhook'];
 
 /**
  * @param {object} cfg push settings
@@ -24,19 +26,6 @@ function buildPushRequest(cfg, n) {
       if (cfg.ntfyToken) req.init.headers.Authorization = `Bearer ${cfg.ntfyToken}`;
       return req;
     }
-    case 'bark':
-      if (!cfg.barkUrl) return null;
-      return json(cfg.barkUrl.replace(/\/+$/, ''), {
-        title: n.title, body: n.message || n.title, group: 'Claude',
-        level: n.kind === 'attention' ? 'timeSensitive' : 'active',
-      });
-    case 'telegram':
-      if (!cfg.telegramBotToken || !cfg.telegramChatId) return null;
-      return json(`https://api.telegram.org/bot${cfg.telegramBotToken}/sendMessage`, {
-        chat_id: cfg.telegramChatId,
-        text: `${n.kind === 'attention' ? '⚠️' : '✅'} ${n.title}\n${n.message || ''}`.trim(),
-        disable_web_page_preview: true,
-      });
     case 'webhook':
       if (!cfg.webhookUrl) return null;
       return json(cfg.webhookUrl, { ...n, source: 'claude-terminal', at: new Date().toISOString() });
@@ -66,4 +55,4 @@ async function sendPush(cfg, n, fetchImpl = globalThis.fetch) {
   }
 }
 
-module.exports = { buildPushRequest, sendPush, shapeContent };
+module.exports = { PROVIDERS, buildPushRequest, sendPush, shapeContent };

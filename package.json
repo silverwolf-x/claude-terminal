@@ -2,7 +2,7 @@
 	"name": "claude-terminal",
 	"displayName": "Claude Terminal",
 	"publisher": "cjnoname",
-	"description": "Run Claude Code CLI in the editor with one shortcut. Get sound, desktop and phone alerts when Claude finishes or waits for your permission. Session list and usage stats included.",
+	"description": "Run Claude Code CLI in the editor with one shortcut. Get sound, desktop and phone alerts when Claude finishes or waits for your input, from Claude Code hooks. Session list and usage stats included.",
 	"version": "2.0.3",
 	"icon": "icon.png",
 	"license": "MIT",
@@ -28,9 +28,9 @@
 		"notification",
 		"sound",
 		"alert",
-		"permission",
 		"ntfy",
-		"usage"
+		"usage",
+		"hooks"
 	],
 	"activationEvents": [
 		"onStartupFinished"
@@ -159,7 +159,7 @@
 			},
 			{
 				"command": "claude-terminal.installHooks",
-				"title": "Enable Precise Alerts (Install Claude Code Hooks)",
+				"title": "Enable Alerts (Install Claude Code Hooks)",
 				"category": "Claude Terminal"
 			},
 			{
@@ -362,11 +362,6 @@
 						"type": "boolean",
 						"default": true,
 						"description": "The main shortcut focuses an existing Claude terminal instead of starting a new one."
-					},
-					"claudeTerminal.terminal.assignSessionId": {
-						"type": "boolean",
-						"default": true,
-						"markdownDescription": "Start new sessions with `--session-id <uuid>` so alerts are linked to the exact terminal without hooks. Turn off if your `terminal.command` is a wrapper that doesn't accept Claude Code flags."
 					}
 				}
 			},
@@ -381,7 +376,7 @@
 					"claudeTerminal.notification.onAttention": {
 						"type": "boolean",
 						"default": true,
-						"description": "Alert when Claude needs permission, asks a question or presents a plan."
+						"description": "Alert when Claude needs permission, asks a question or presents a plan for review."
 					},
 					"claudeTerminal.notification.minDurationSeconds": {
 						"type": "number",
@@ -444,26 +439,10 @@
 						"minimum": 0,
 						"markdownDescription": "For turns that only answered a background task event: raise the *finished* alert if no new prompt or background event arrives within this many seconds. This catches Claude's final summary when a Monitor never exits (e.g. `tail -F`), without ringing for every progress update. `0` = never alert for these turns."
 					},
-					"claudeTerminal.notification.detectPermissionPrompts": {
-						"type": "boolean",
-						"default": true,
-						"description": "Without hooks: work out from your permission rules whether a tool call is waiting for approval."
-					},
-					"claudeTerminal.notification.permissionDelaySeconds": {
-						"type": "number",
-						"default": 8,
-						"minimum": 2,
-						"description": "Without hooks, when it's unclear whether a tool needs approval: how long it may run before it counts as waiting."
-					},
 					"claudeTerminal.notification.showDetails": {
 						"type": "boolean",
 						"default": true,
 						"description": "Include the reply summary or tool command in desktop notifications. Turn off if your screen is visible to others."
-					},
-					"claudeTerminal.notification.sound": {
-						"type": "boolean",
-						"default": true,
-						"markdownDeprecationMessage": "Replaced by `#claudeTerminal.sound.enabled#`."
 					}
 				}
 			},
@@ -557,8 +536,6 @@
 						"enum": [
 							"none",
 							"ntfy",
-							"bark",
-							"telegram",
 							"webhook"
 						],
 						"default": "none",

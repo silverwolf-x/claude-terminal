@@ -1,0 +1,276 @@
+// Everything that makes noise or shows alert state: sounds, speech, desktop notifications, the
+// status-bar bell and mute button, repeat reminders, phone push, background-turn holds, and the
+// cross-window claim that lets exactly one VS Code window speak for an event.
+const vscode = require('vscode');
+const fs = require('fs');
+const path = require('path');
+const util = require('../util');
+const sound = require('../sound');
+const claims = require('../claims');
+
+const MIN_SOUND_GAP_MS = 1500;
+/** Windows that don't own the session's terminal let the owner claim the event first. */
+const NON_OWNER_CLAIM_DELAY_MS = 700;
+const DEFAULT_BACKGROUND_DELAY_S = 180;
+
+class Alerts {
+  /**
+   * @param {{
+   *   ctx: vscode.ExtensionContext, cfg: (k: string) => any, log: vscode.LogOutputChannel,
+   *   sessions: import('./sessions').SessionStore, terminals: import('./terminals').Terminals,
+   *   push: import('../ui/pushService').PushService, claimsDir: string,
+   *   run: (cmd: string, label: string) => void, openSession: (sid: string) => any, onChange: () => void,
+   * }} deps
+   */
+  constructor(deps) {
+    Object.assign(this, deps);
+    /** @type {Map<string, {kind: 'done'|'attention', message: string, at: number, project: string}>} */
+    this.pending = new Map();
+    this.claimTimers = new Map();
+    this.holdTimers = new Map();
+    this.lastSound = { at: 0, kind: '' };
+    this.repeatTimer = null;
+    this.hookState = 'none';
+
+    this.bell = vscode.window.createStatusBarItem('claudeTerminal.bell', vscode.StatusBarAlignment.Right, 1000);
+    this.bell.name = 'Claude Alerts';
+    this.bell.command = 'claude-terminal.focusClaude';
+    this.mute = vscode.window.createStatusBarItem('claudeTerminal.dnd', vscode.StatusBarAlignment.Right, 999);
+    this.mute.name = 'Claude Do Not Disturb';
+    this.treeView = null;
+  }
+
+  isDnd() { return this.ctx.globalState.get('dnd', false); }
+  isQuiet() { return this.isDnd() || util.inQuietHours(this.cfg('notification.quietHours')); }
+  pushMuted() { return this.isDnd() || (this.cfg('push.respectQuietHours') && util.inQuietHours(this.cfg('notification.quietHours'))); }
+
+  playSound(kind, force = false) {
+    const now = Date.now();
+    // Within the gap only an 'attention' sound may interrupt a 'done' sound, never the other way round.
+    if (!force && now - this.lastSound.at < MIN_SOUND_GAP_MS && !(kind === 'attention' && this.lastSound.kind !== 'attention')) return;
+    this.lastSound = { at: now, kind };
+    const volume = Math.max(0, Math.min(100, Number(this.cfg('sound.volume')) || 0)) / 100;
+    if (volume === 0) return;
+    const custom = this.cfg(`sound.${kind}.customFile`);
+    const file = custom && fs.existsSync(custom) ? custom : undefined;
+    if (custom && !file) this.log.warn(`Custom ${kind} sound not found; using default`);
+    this.run(sound.buildPlayCommand({ platform: process.platform, kind, file, name: this.cfg(`sound.${kind}.name`), volume }), 'Sound');
+  }
+
+  /**
+   * @param {'done'|'attention'} kind
+   * @param {string} sid
+   * @param {{message?: string, durationMs?: number, project?: string, dedupKey?: string, foreign?: boolean, claimed?: 'won'|'lost'}} info
+   *   dedupKey: identical in every window for the same event — one window makes noise.
+   *   foreign: the event came from another window's terminal — that window makes the noise.
+   */
+  raise(kind, sid, info = {}) {
+    const s = this.sessions.get(sid);
+    const now = Date.now();
+    if (s) {
+      s.status = kind;
+      if (info.message) s.message = info.message;
+      s.updatedAt = now;
+    }
+    this.onChange();
+    if (!this.cfg(kind === 'done' ? 'notification.onDone' : 'notification.onAttention')) return;
+    const minSecs = Number(this.cfg('notification.minDurationSeconds')) || 0;
+    if (kind === 'done' && minSecs > 0 && info.durationMs !== undefined && info.durationMs < minSecs * 1000) {
+      this.log.info(`Skip done alert: task took ${util.formatDuration(info.durationMs)} (< ${minSecs}s)`);
+      return;
+    }
+    // Claim first (even when we end up suppressing), so no other window makes noise for an alert the
+    // user is already looking at.
+    const key = info.dedupKey || `${sid}:${kind}:${now}`;
+    if (!info.claimed && !info.foreign && !this.terminals.forSession(sid)) {
+      clearTimeout(this.claimTimers.get(sid));
+      this.claimTimers.set(sid, setTimeout(() => {
+        this.claimTimers.delete(sid);
+        if ((this.sessions.get(sid)?.turn.promptAt || 0) > now) return; // the user responded meanwhile
+        this.raise(kind, sid, { ...info, claimed: claims.claim(this.claimsDir, key) ? 'won' : 'lost' });
+      }, NON_OWNER_CLAIM_DELAY_MS));
+      return;
+    }
+    const owner = !info.foreign && (info.claimed ? info.claimed === 'won' : claims.claim(this.claimsDir, key));
+    if (this.cfg('notification.suppressWhenFocused') && this.terminals.isLookingAt(sid)) {
+      this.log.info(`Suppressed ${kind} alert: user is looking at the session`);
+      return;
+    }
+
+    const project = info.project || (s?.cwd ? path.basename(s.cwd) : '');
+    const duration = info.durationMs !== undefined ? util.formatDuration(info.durationMs) : '';
+    const title = kind === 'done'
+      ? `Claude finished${project ? ` · ${project}` : ''}${duration ? ` (${duration})` : ''}`
+      : `Claude needs your input${project ? ` · ${project}` : ''}`;
+    const message = info.message || (kind === 'done' ? 'Task complete' : 'Waiting for you');
+    this.pending.set(sid, { kind, message, at: now, project });
+    this.updateBell();
+    this.log.info(`Alert: ${kind}${project ? ` · ${project}` : ''}${owner ? '' : ' (handled by another window)'}`);
+    if (!owner) return;
+
+    if (!this.isQuiet()) {
+      if (this.cfg('sound.enabled')) this.playSound(kind);
+      if (this.cfg('sound.speak')) {
+        const phrase = `${kind === 'done' ? 'Claude finished' : 'Claude needs your input'}${project ? ' in ' + project : ''}`;
+        setTimeout(() => this.run(sound.buildSpeakCommand(process.platform, phrase), 'Speech'), 600);
+      }
+      if (this.cfg('notification.systemNotification') && !vscode.window.state.focused) {
+        const body = this.cfg('notification.showDetails') ? message : (kind === 'done' ? 'Task complete' : 'Waiting for you');
+        this.run(sound.buildSystemNotificationCommand(process.platform, title, body), 'System notification');
+      }
+      if (this.cfg('notification.showMessage')) {
+        const show = kind === 'attention' ? vscode.window.showWarningMessage : vscode.window.showInformationMessage;
+        Promise.resolve(show(`${title}: ${message}`, 'Go to Claude'))
+          .then((a) => { if (a) return this.openSession(sid); })
+          .catch((e) => this.log.error(String(e)));
+      }
+    }
+    this.push.schedule(sid, kind, { project, message }, () => {
+      const p = this.pending.get(sid);
+      return !!p && p.at === now && p.kind === kind;
+    });
+    this.scheduleRepeat();
+  }
+
+  /**
+   * A turn that only answered background task events while tasks still run: usually progress, not a
+   * finish. Raise the "finished" alert only if nothing new happens for `backgroundTurnDelaySeconds`
+   * (any new prompt or event acknowledges the session, which cancels the hold).
+   */
+  hold(sid, info) {
+    if (this.cfg('notification.alertOnBackgroundTurns')) { this.raise('done', sid, info); return; }
+    this.cancelHold(sid);
+    const raw = Number(this.cfg('notification.backgroundTurnDelaySeconds') ?? DEFAULT_BACKGROUND_DELAY_S);
+    const delay = Number.isFinite(raw) ? Math.max(0, raw) : DEFAULT_BACKGROUND_DELAY_S;
+    this.log.info(`Hold done alert: background task event, ${info.running} task(s) still running${delay ? `; alerting in ${delay}s unless Claude resumes` : ''}`);
+    if (delay > 0) {
+      this.holdTimers.set(sid, setTimeout(() => {
+        this.holdTimers.delete(sid);
+        this.log.info(`Background task quiet for ${delay}s: treating the last turn as finished`);
+        this.raise('done', sid, info);
+      }, delay * 1000));
+    }
+  }
+
+  cancelHold(sid) {
+    clearTimeout(this.holdTimers.get(sid));
+    this.holdTimers.delete(sid);
+  }
+
+  acknowledge(sid) {
+    clearTimeout(this.claimTimers.get(sid));
+    this.claimTimers.delete(sid);
+    if (this.pending.delete(sid)) {
+      this.push.cancel(sid);
+      this.updateBell();
+    }
+    this.onChange();
+    if (![...this.pending.values()].some((p) => p.kind === 'attention')) clearTimeout(this.repeatTimer);
+  }
+
+  /** Forget a session entirely (it left this window's scope). */
+  forget(sid) {
+    this.cancelHold(sid);
+    this.acknowledge(sid);
+  }
+
+  acknowledgeTerminal(t) {
+    const sid = this.terminals.infoOf(t)?.sessionId;
+    if (sid && this.terminals.forSession(sid) === t) this.acknowledge(sid);
+  }
+
+  clear() {
+    for (const sid of [...this.pending.keys()]) this.acknowledge(sid);
+  }
+
+  /** Pending alerts, most urgent first. */
+  queue() {
+    return [...this.pending.entries()].sort((a, b) =>
+      (a[1].kind === b[1].kind ? 0 : a[1].kind === 'attention' ? -1 : 1) || b[1].at - a[1].at);
+  }
+
+  scheduleRepeat() {
+    clearTimeout(this.repeatTimer);
+    const secs = Number(this.cfg('sound.repeatAttentionSeconds')) || 0;
+    if (secs <= 0) return;
+    this.repeatTimer = setTimeout(() => {
+      const waiting = [...this.pending.entries()].filter(([sid, p]) => p.kind === 'attention' && !this.terminals.isLookingAt(sid));
+      if (waiting.length && !this.isQuiet() && this.cfg('sound.enabled')) this.playSound('attention', true);
+      if (waiting.length) this.scheduleRepeat();
+    }, secs * 1000);
+  }
+
+  updateBell() {
+    const items = [...this.pending.values()];
+    const attention = items.filter((p) => p.kind === 'attention').length;
+    if (!items.length || !this.cfg('notification.showBell')) {
+      this.bell.hide();
+    } else {
+      this.bell.text = attention
+        ? `$(bell-dot) Claude needs input${items.length > 1 ? ` (${items.length})` : ''}`
+        : `$(check-all) Claude finished${items.length > 1 ? ` (${items.length})` : ''}`;
+      this.bell.backgroundColor = new vscode.ThemeColor(attention ? 'statusBarItem.errorBackground' : 'statusBarItem.warningBackground');
+      const md = new vscode.MarkdownString();
+      for (const p of items) {
+        md.appendMarkdown(`${p.kind === 'attention' ? '⚠️' : '✅'} **`);
+        md.appendText(p.project || 'Claude');
+        md.appendMarkdown('** — ');
+        md.appendText(p.message);
+        md.appendMarkdown('\n\n');
+      }
+      md.appendMarkdown('_Click to jump there_');
+      this.bell.tooltip = md;
+      this.bell.show();
+    }
+    if (this.treeView) {
+      this.treeView.badge = items.length ? { value: items.length, tooltip: attention ? `${attention} waiting for input` : `${items.length} finished` } : undefined;
+    }
+  }
+
+  /** Mute button; doubles as the "alerts are off — install hooks" warning. */
+  updateMute() {
+    if (this.hookState === 'none') {
+      this.mute.text = '$(warning) Claude alerts off';
+      this.mute.tooltip = 'Claude Code hooks are not installed, so Claude Terminal cannot tell when Claude finishes or needs you. Click to install them.';
+      this.mute.command = 'claude-terminal.installHooks';
+      this.mute.show();
+      return;
+    }
+    const dnd = this.isDnd();
+    const quietNow = util.inQuietHours(this.cfg('notification.quietHours'));
+    this.mute.text = dnd ? '$(bell-slash)' : quietNow ? '$(bell-slash-dot)' : '$(bell)';
+    this.mute.tooltip = dnd ? 'Claude alerts muted — click to unmute' : quietNow ? 'Quiet hours — sounds muted' : 'Claude alerts on — click to mute';
+    this.mute.command = 'claude-terminal.toggleDnd';
+    if (this.cfg('notification.showDndToggle')) this.mute.show(); else this.mute.hide();
+  }
+
+  async toggleDnd() {
+    const next = !this.isDnd();
+    await this.ctx.globalState.update('dnd', next);
+    if (next) { this.push.cancelAll(); clearTimeout(this.repeatTimer); }
+    this.updateMute();
+    vscode.window.setStatusBarMessage(next ? '$(bell-slash) Claude alerts muted' : '$(bell) Claude alerts on', 2500);
+  }
+
+  async test(kind) {
+    this.playSound(kind, true);
+    const title = kind === 'done' ? 'Claude finished (test)' : 'Claude needs your input (test)';
+    if (this.cfg('sound.speak')) setTimeout(() => this.run(sound.buildSpeakCommand(process.platform, title), 'Speech'), 600);
+    if (this.cfg('notification.systemNotification')) this.run(sound.buildSystemNotificationCommand(process.platform, title, 'This is a test alert'), 'System notification');
+    await this.push.sendTest(kind, title);
+  }
+
+  /** Cancel every pending timer (held background alerts, claim delays, repeat reminders). */
+  stopTimers() {
+    for (const m of [this.claimTimers, this.holdTimers]) { for (const t of m.values()) clearTimeout(t); m.clear(); }
+    clearTimeout(this.repeatTimer);
+  }
+
+  dispose() {
+    this.stopTimers();
+    this.bell.dispose();
+    this.mute.dispose();
+  }
+}
+
+module.exports = { Alerts };

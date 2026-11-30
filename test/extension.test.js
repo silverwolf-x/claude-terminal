@@ -1,4 +1,5 @@
 // End-to-end tests of src/extension.js against a mocked vscode API and a temporary HOME.
+// Alerts are driven exactly like in real life: the installed hook command writes event files.
 const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('fs');
@@ -16,24 +17,23 @@ fs.mkdirSync(WS, { recursive: true });
 fs.mkdirSync(WS2, { recursive: true });
 const projDir = (cwd) => path.join(HOME, '.claude', 'projects', cwd.replace(/[^a-zA-Z0-9]/g, '-'));
 const SETTINGS = path.join(HOME, '.claude', 'settings.json');
+const FOCUS_FILE = path.join(HOME, '.claude', 'claude-terminal-state', 'focus');
 
 // ── vscode mock ──
 const calls = { exec: [], messages: [], fetch: [], clipboard: '' };
 const settings = {
   'notification.scope': 'workspace', 'notification.onDone': true, 'notification.onAttention': true,
   'notification.suppressWhenFocused': true, 'notification.systemNotification': true, 'notification.showBell': true,
-  'notification.showDetails': true, 'notification.detectPermissionPrompts': true, 'notification.permissionDelaySeconds': 2,
-  'notification.minDurationSeconds': 0, 'notification.quietHours': '', 'notification.showDndToggle': true,
-  'sound.volume': 50, 'sound.done.name': 'Glass', 'sound.attention.name': 'Ping', 'sound.repeatAttentionSeconds': 0,
+  'notification.showDetails': true, 'notification.minDurationSeconds': 0, 'notification.quietHours': '', 'notification.showDndToggle': true,
+  'sound.enabled': true, 'sound.volume': 50, 'sound.done.name': 'Glass', 'sound.attention.name': 'Ping', 'sound.repeatAttentionSeconds': 0,
   'terminal.command': 'claude', 'terminal.args': '', 'terminal.location': 'editor', 'terminal.openToSide': true, 'terminal.reuseExisting': true,
-  'sessions.recentHours': 24, 'usage.showInStatusBar': true, 'usage.showCost': true, 'usage.customPricing': {},
+  'sessions.recentHours': 24, 'usage.showInStatusBar': true, 'usage.showCost': true, 'usage.customPricing': {}, 'usage.pricingUrl': '',
   'push.provider': 'none', 'push.delaySeconds': 1, 'push.onlyWhenAway': true, 'push.onDone': true, 'push.onAttention': true,
   'push.respectQuietHours': true, 'push.content': 'generic', 'push.ntfyServer': 'https://ntfy.sh',
-  // a 1.3.1 user who had turned sounds off (and set nothing for the new key)
-  'notification.sound': false,
 };
 const REGISTERED = new Set(require('../package.json').contributes.configuration.flatMap((c) => Object.keys(c.properties)).map((k) => k.replace('claudeTerminal.', '')));
 const DEFAULTS = Object.fromEntries(require('../package.json').contributes.configuration.flatMap((c) => Object.entries(c.properties)).map(([k, v]) => [k.replace('claudeTerminal.', ''), v.default]));
+for (const k of Object.keys(settings)) if (!REGISTERED.has(k)) throw new Error(`test uses unregistered setting ${k}`);
 const statusItems = {};
 const terminals = [];
 const commands = {};
@@ -109,20 +109,21 @@ const hooks = require('../src/hooks');
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 let n = 0;
 const entry = (sid, cwd, o) => JSON.stringify({ sessionId: sid, cwd, timestamp: new Date().toISOString(), uuid: `u${++n}`, ...o });
-const append = (sid, cwd, ...entries) => {
-  fs.mkdirSync(projDir(cwd), { recursive: true });
-  fs.appendFileSync(path.join(projDir(cwd), `${sid}.jsonl`), entries.map((e) => entry(sid, cwd, e)).join('\n') + '\n');
+const transcript = (sid, ...entries) => {
+  fs.mkdirSync(projDir(WS), { recursive: true });
+  const f = path.join(projDir(WS), `${sid}.jsonl`);
+  fs.writeFileSync(f, entries.map((e) => entry(sid, WS, e)).join('\n') + '\n');
+  return f;
 };
 const prompt = (text, extra = {}) => ({ type: 'user', message: { role: 'user', content: text }, ...extra });
-const done = (text = 'ok') => ({ type: 'assistant', message: { stop_reason: 'end_turn', content: [{ type: 'text', text }] } });
-const toolUse = (name, input) => ({ type: 'assistant', message: { stop_reason: 'tool_use', content: [{ type: 'tool_use', name, input }] } });
-const toolResult = () => ({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', content: 'ok' }] } });
-const sidOf = (term) => /--session-id (\S+)/.exec(term.sent[0])[1];
 const claimCount = () => { try { return fs.readdirSync(path.join(HOME, '.claude', 'claude-terminal-state', 'claims')).length; } catch { return 0; } };
 const sounds = () => calls.exec.filter((c) => c.startsWith('afplay'));
+const lastNotification = () => calls.exec.filter((c) => c.startsWith('osascript')).at(-1) || '';
 const fireHook = (tid, ev) => cp.execSync(hooks.hookCommand(process.platform), {
   input: JSON.stringify({ cwd: WS, ...ev }), env: { ...process.env, CLAUDE_TERMINAL_ID: tid }, shell: '/bin/sh',
 });
+const ask = (tid, sid, text) => fireHook(tid, { hook_event_name: 'UserPromptSubmit', session_id: sid, prompt: text });
+const stop = (tid, sid, extra = {}) => fireHook(tid, { hook_event_name: 'Stop', session_id: sid, ...extra });
 const lookAt = (t) => {
   vscode.window.state.focused = true;
   vscode.window.activeTerminal = t;
@@ -132,10 +133,12 @@ const lookAway = () => {
   vscode.window.state.focused = false;
   vscode.window.tabGroups.activeTabGroup.activeTab = undefined;
 };
+/** Leave the 1.5 s sound de-bounce window of the previous alert. */
+const settle = () => wait(1600);
 
 test('end to end', async (t) => {
   fs.mkdirSync(path.join(HOME, '.claude', 'projects'), { recursive: true });
-  ext.activate({
+  const api = ext.activate({
     subscriptions: { push() {} }, extensionUri: '/ext',
     globalState: { get: (k, d) => (k in state ? state[k] : d), update: async (k, v) => { state[k] = v; } },
     workspaceState: { get: (k, d) => (('ws.' + k) in state ? state['ws.' + k] : d), update: async (k, v) => { state['ws.' + k] = v; } },
@@ -146,32 +149,55 @@ test('end to end', async (t) => {
   });
   await wait(100);
 
-  await t.test('1.3.1 users who turned sounds off stay muted', () => {
-    assert.strictEqual(settings['sound.enabled'], false);
-    settings['sound.enabled'] = true; // the rest of the suite needs sound
+  await t.test('without hooks, alerts are off and the status bar offers to install them', () => {
+    assert.strictEqual(api.state().hookState, 'none');
+    assert.match(statusItems['claudeTerminal.dnd'].text, /alerts off/);
+    assert.strictEqual(statusItems['claudeTerminal.dnd'].command, 'claude-terminal.installHooks');
+  });
+
+  await t.test('installing hooks keeps other settings and adds every event', async () => {
+    fs.writeFileSync(SETTINGS, JSON.stringify({ env: { KEEP: '1' } }));
+    nextAnswer = 'Enable';
+    await commands['claude-terminal.installHooks']();
+    const s = JSON.parse(fs.readFileSync(SETTINGS, 'utf-8'));
+    assert.deepStrictEqual(s.env, { KEEP: '1' });
+    assert.deepStrictEqual(Object.keys(s.hooks).sort(), [...hooks.HOOK_EVENTS].sort());
+    assert.strictEqual(api.state().hookState, 'current');
+    assert.strictEqual(statusItems['claudeTerminal.dnd'].command, 'claude-terminal.toggleDnd');
+    await wait(300); // the events watcher starts asynchronously
   });
 
   let t1;
-  let S1;
-  await t.test('opens a terminal with a tracking id and reuses it', async () => {
+  let tid1;
+  await t.test('opens a terminal with a tracking id and a plain command, and reuses it', async () => {
     await commands['claude-terminal.open']();
     t1 = terminals[0];
-    assert.match(t1.creationOptions.env.CLAUDE_TERMINAL_ID, /^ct-/);
-    assert.match(t1.sent[0], /^claude --session-id [0-9a-f-]{36}$/);
-    S1 = sidOf(t1);
+    tid1 = t1.creationOptions.env.CLAUDE_TERMINAL_ID;
+    assert.match(tid1, /^ct-/);
+    assert.strictEqual(t1.sent[0], 'claude', 'no --session-id: hooks identify the terminal');
     await commands['claude-terminal.open']();
     assert.strictEqual(terminals.length, 1);
     lookAway();
   });
 
-  await t.test('done alert with duration; desktop notification when unfocused', async () => {
-    append(S1, WS, prompt('refactor auth', { timestamp: new Date(Date.now() - 95000).toISOString() }));
-    append(S1, WS, done('Refactor complete.'), { type: 'last-prompt' });
-    await wait(1300);
-    assert.strictEqual(sounds().length, 1);
-    const notif = calls.exec.find((c) => c.startsWith('osascript'));
-    assert.match(notif, /proj \(1m 3\ds\)/);
+  await t.test('SessionStart binds the session to its terminal', async () => {
+    const f = transcript('S1', { ...prompt('hello'), entrypoint: 'cli' });
+    fireHook(tid1, { hook_event_name: 'SessionStart', session_id: 'S1', source: 'startup', transcript_path: f });
+    await wait(600);
+    assert.strictEqual(api.state().sessions.find((s) => s.id === 'S1').terminalId, tid1);
+  });
+
+  await t.test('done alert: message from the Stop hook, duration, desktop notification when unfocused', async () => {
+    ask(tid1, 'S1', 'refactor auth');
+    await wait(1200);
+    const before = sounds().length;
+    stop(tid1, 'S1', { last_assistant_message: 'Refactor complete.' });
+    await wait(600);
+    assert.strictEqual(sounds().length, before + 1);
+    assert.match(lastNotification(), /Claude finished · proj \(\ds\)/);
+    assert.match(lastNotification(), /Refactor complete\./);
     assert.ok(statusItems['claudeTerminal.bell'].visible);
+    assert.strictEqual(api.state().sessions.find((s) => s.id === 'S1').title, 'refactor auth');
   });
 
   await t.test('jump goes to the bound terminal and clears the alert', async () => {
@@ -182,76 +208,79 @@ test('end to end', async (t) => {
     lookAway();
   });
 
-  await t.test('metadata lines do not re-trigger', async () => {
-    const before = sounds().length;
-    append(S1, WS, { type: 'permission-mode', permissionMode: 'default' });
-    await wait(1200);
-    assert.strictEqual(sounds().length, before);
-  });
-
   await t.test('suppressed while looking at that exact session (and other windows stay quiet)', async () => {
+    await settle();
     lookAt(t1);
     const before = sounds().length;
     const claimsBefore = claimCount();
-    append(S1, WS, prompt('again'), done('ok'));
-    await wait(1300);
+    ask(tid1, 'S1', 'again');
+    stop(tid1, 'S1');
+    await wait(600);
     assert.strictEqual(sounds().length, before);
-    assert.strictEqual(claimCount(), claimsBefore + 1, 'suppressed alert is still claimed, so no other window beeps');
+    assert.strictEqual(claimCount(), claimsBefore + 1, 'a suppressed alert is still claimed, so no other window beeps');
     lookAway();
   });
 
   await t.test('looking at a different Claude terminal does NOT suppress', async () => {
     await commands['claude-terminal.newSession']();
     const t2 = terminals[1];
-    append(sidOf(t2), WS, prompt('task two'));
-    await wait(1200);
+    fireHook(t2.creationOptions.env.CLAUDE_TERMINAL_ID, { hook_event_name: 'SessionStart', session_id: 'S2', source: 'startup' });
+    await settle();
     lookAt(t2);
     const before = sounds().length;
-    append(S1, WS, prompt('third'), done('ok'));
-    await wait(1300);
+    ask(tid1, 'S1', 'third');
+    stop(tid1, 'S1');
+    await wait(600);
     assert.strictEqual(sounds().length, before + 1);
     vscode.window.state.focused = true;
     await commands['claude-terminal.focusClaude']();
     lookAway();
   });
 
-  await t.test('auto-allowed tool is quiet; risky tool alerts even if metadata arrives meanwhile', async () => {
+  await t.test('permission prompts and questions alert; idle reminders do not; answering acknowledges', async () => {
+    await settle();
     const before = sounds().length;
-    append(S1, WS, prompt('read it'), toolUse('Read', { file_path: path.join(WS, 'a.js') }));
-    await wait(3800);
-    assert.strictEqual(sounds().length, before, 'Read inside workspace is auto-allowed');
-    append(S1, WS, toolResult(), toolUse('Bash', { command: 'rm -rf dist' }));
-    await wait(1200);
-    append(S1, WS, { type: 'permission-mode', permissionMode: 'default' }); // must not cancel the pending check
-    await wait(2500);
+    ask(tid1, 'S1', 'deploy');
+    fireHook(tid1, { hook_event_name: 'Notification', session_id: 'S1', notification_type: 'permission_prompt', message: 'Claude needs your permission to use Bash' });
+    await wait(600);
     assert.strictEqual(sounds().length, before + 1);
     assert.match(sounds().at(-1), /Ping/);
-  });
-
-  await t.test('tool result acknowledges the alert', async () => {
-    append(S1, WS, toolResult());
-    await wait(1200);
-    assert.ok(!statusItems['claudeTerminal.bell'].visible);
+    assert.match(lastNotification(), /permission to use Bash/);
+    await settle();
+    fireHook(tid1, { hook_event_name: 'Notification', session_id: 'S1', notification_type: 'idle_prompt', message: 'Claude is waiting for your input' });
+    await wait(600);
+    assert.strictEqual(sounds().length, before + 1, 'idle reminder ignored');
+    fireHook(tid1, { hook_event_name: 'PreToolUse', session_id: 'S1', tool_name: 'AskUserQuestion', tool_input: { questions: [{ question: 'Which DB?' }] } });
+    await wait(600);
+    assert.strictEqual(sounds().length, before + 2);
+    assert.match(statusItems['claudeTerminal.bell'].tooltip.value, /Question: Which DB\?/);
+    fireHook(tid1, { hook_event_name: 'PostToolUse', session_id: 'S1', tool_name: 'AskUserQuestion' });
+    await wait(600);
+    assert.ok(!statusItems['claudeTerminal.bell'].visible, 'answering the question acknowledges it');
   });
 
   await t.test('sessions outside the workspace are ignored', async () => {
     const before = sounds().length;
-    append('X', '/elsewhere', prompt('x'), done('x'));
-    await wait(1300);
+    stop('', 'X', { cwd: '/elsewhere' });
+    await wait(1500);
     assert.strictEqual(sounds().length, before);
+    assert.ok(!api.state().sessions.some((s) => s.id === 'X'));
   });
 
   await t.test('push: generic content, and muting cancels a scheduled push', async () => {
+    fs.rmSync(FOCUS_FILE, { force: true }); // nobody was at VS Code recently
     settings['push.provider'] = 'webhook';
-    append(S1, WS, prompt('push me'), done('secret summary'));
+    ask(tid1, 'S1', 'push me');
+    stop(tid1, 'S1', { last_assistant_message: 'secret summary' });
     await wait(2500);
     assert.strictEqual(calls.fetch.length, 1);
     assert.strictEqual(calls.fetch[0].url, 'https://hooks.example/secret', 'credentials come from secure storage');
     assert.ok(!JSON.stringify(calls.fetch[0].body).includes('secret summary'), 'no details by default');
     assert.ok(!JSON.stringify(calls.fetch[0].body).includes('proj'), 'no project name by default');
 
-    append(S1, WS, prompt('again'), done('again'));
-    await wait(1000); // alert raised, push scheduled for +1s
+    ask(tid1, 'S1', 'again');
+    stop(tid1, 'S1');
+    await wait(1000); // alert raised, push scheduled for +1 s
     await commands['claude-terminal.toggleDnd']();
     await wait(1500);
     assert.strictEqual(calls.fetch.length, 1, 'muted before send → no push');
@@ -260,211 +289,95 @@ test('end to end', async (t) => {
     await commands['claude-terminal.clearAlerts']();
   });
 
-  await t.test('cancelling a resume keeps the alert', async () => {
-    append('R1', WS, prompt('in another window'), toolUse('AskUserQuestion', { questions: [{ question: 'Which DB?' }] }));
-    await wait(1900);
-    assert.ok(statusItems['claudeTerminal.bell'].visible);
-    const before = terminals.length;
-    nextAnswer = undefined; // user dismisses "Resume Anyway"
-    await commands['claude-terminal.openSession']('R1');
-    assert.strictEqual(terminals.length, before);
-    assert.ok(statusItems['claudeTerminal.bell'].visible, 'still pending');
-    await commands['claude-terminal.clearAlerts']();
-  });
-
-  await t.test('hooks configured but this session never ran them → transcript still alerts', async () => {
-    fs.writeFileSync(SETTINGS, JSON.stringify(hooks.addHooks({ env: { KEEP: '1' } }, process.platform)));
-    await wait(500);
-    await commands['claude-terminal.installHooks']();
-    assert.ok(calls.messages.some((m) => /already enabled/.test(m)), 'hook state picked up from settings.json');
+  await t.test('background task turns are held; a quiet period alerts once; a new event cancels the hold', async () => {
+    settings['notification.backgroundTurnDelaySeconds'] = 3;
+    await settle();
     const before = sounds().length;
-    append('OLD', WS, prompt('started before hooks'), done('fine'));
-    await wait(1900);
-    assert.strictEqual(sounds().length, before + 1);
-  });
-
-  let t3;
-  await t.test('hooked session: Stop hook + transcript produce exactly one alert', async () => {
-    await commands['claude-terminal.newSession']();
-    t3 = terminals.at(-1);
-    const tid = t3.creationOptions.env.CLAUDE_TERMINAL_ID;
-    lookAt(t1);
-    fireHook(tid, { hook_event_name: 'SessionStart', session_id: 'H1' });
-    fireHook(tid, { hook_event_name: 'UserPromptSubmit', session_id: 'H1', prompt: 'deploy' });
-    await wait(1600); // outside the sound de-bounce window of the previous test
-    const before = sounds().length;
-    append('H1', WS, prompt('deploy'), done('Deployed.'));
-    fireHook(tid, { hook_event_name: 'Stop', session_id: 'H1' });
-    await wait(6500); // longer than the hook grace period
-    assert.strictEqual(sounds().length, before + 1);
-  });
-
-  await t.test('hook binds the exact terminal; jump goes there', async () => {
-    vscode.window.state.focused = true;
-    await commands['claude-terminal.focusClaude']();
-    assert.strictEqual(vscode.window.activeTerminal, t3);
-    lookAway();
-  });
-
-  await t.test('hooked session whose Stop hook never arrives → transcript fallback fires once', async () => {
-    const tid = t3.creationOptions.env.CLAUDE_TERMINAL_ID;
-    fireHook(tid, { hook_event_name: 'UserPromptSubmit', session_id: 'H1', prompt: 'next' });
-    await wait(400);
-    const before = sounds().length;
-    append('H1', WS, prompt('next'), done('Done again.'));
-    await wait(2000);
-    assert.strictEqual(sounds().length, before, 'waits for the hook first');
-    await wait(5000);
-    assert.strictEqual(sounds().length, before + 1);
-  });
-
-  await t.test('permission Notification hook alerts', async () => {
-    const tid = t3.creationOptions.env.CLAUDE_TERMINAL_ID;
-    fireHook(tid, { hook_event_name: 'UserPromptSubmit', session_id: 'H1', prompt: 'rm' });
-    await wait(300);
-    const before = sounds().length;
-    fireHook(tid, { hook_event_name: 'Notification', session_id: 'H1', notification_type: 'permission_prompt', message: 'Claude needs your permission to use Bash' });
-    await wait(600);
-    assert.strictEqual(sounds().length, before + 1);
-    assert.match(sounds().at(-1), /Ping/);
-    await commands['claude-terminal.clearAlerts']();
-  });
-
-  await t.test('nested claude run inheriting the terminal id is ignored and keeps the binding', async () => {
-    const tid = t3.creationOptions.env.CLAUDE_TERMINAL_ID;
-    await wait(1600);
-    fireHook(tid, { hook_event_name: 'UserPromptSubmit', session_id: 'H1', prompt: 'run a script' });
-    await wait(300);
-    const before = sounds().length;
-    const childFile = path.join(projDir(WS), 'CHILD.jsonl');
-    fs.writeFileSync(childFile, entry('CHILD', WS, { ...prompt('q'), entrypoint: 'sdk-cli' }) + '\n');
-    fireHook(tid, { hook_event_name: 'SessionStart', session_id: 'CHILD', source: 'startup', transcript_path: childFile });
-    fireHook(tid, { hook_event_name: 'Stop', session_id: 'CHILD', transcript_path: childFile });
-    await wait(4000);
-    assert.strictEqual(sounds().length, before, 'no "finished" for the nested run');
-    fireHook(tid, { hook_event_name: 'Stop', session_id: 'H1' });
-    await wait(4000);
-    assert.strictEqual(sounds().length, before + 1, 'parent still alerts');
-    vscode.window.state.focused = true;
-    await commands['claude-terminal.focusClaude']();
-    assert.strictEqual(vscode.window.activeTerminal, t3, 'binding intact');
-    lookAway();
-  });
-
-  await t.test('stale "running" state + interactive restart in the same terminal is NOT treated as nested', async () => {
-    const tid = t3.creationOptions.env.CLAUDE_TERMINAL_ID;
-    await wait(1600);
-    fireHook(tid, { hook_event_name: 'UserPromptSubmit', session_id: 'H1', prompt: 'then Ctrl+C twice' }); // H1 stuck "running"
-    await wait(300);
-    const f = path.join(projDir(WS), 'RESTART.jsonl');
-    fireHook(tid, { hook_event_name: 'SessionStart', session_id: 'RESTART', source: 'startup', transcript_path: f });
-    fs.writeFileSync(f, entry('RESTART', WS, { ...prompt('new work'), entrypoint: 'cli' }) + '\n');
-    fireHook(tid, { hook_event_name: 'UserPromptSubmit', session_id: 'RESTART', prompt: 'new work', transcript_path: f });
-    await wait(300);
-    const before = sounds().length;
-    fireHook(tid, { hook_event_name: 'Stop', session_id: 'RESTART', transcript_path: f });
-    await wait(4000);
-    assert.strictEqual(sounds().length, before + 1, 'restarted session alerts');
-    vscode.window.state.focused = true;
-    await commands['claude-terminal.focusClaude']();
-    assert.strictEqual(vscode.window.activeTerminal, t3, 're-bound to the terminal');
-    lookAway();
-  });
-
-  const bgFile = path.join(projDir(WS), 'BG.jsonl');
-  await t.test('background task turns stay quiet while tasks run; your own turn and the final one alert', async () => {
-    const tid = t3.creationOptions.env.CLAUDE_TERMINAL_ID;
-    await wait(1600);
-    fs.writeFileSync(bgFile, entry('BG', WS, { ...prompt('start the probe'), entrypoint: 'cli' }) + '\n');
-    fireHook(tid, { hook_event_name: 'SessionStart', session_id: 'BG', source: 'startup', transcript_path: bgFile });
-    fireHook(tid, { hook_event_name: 'UserPromptSubmit', session_id: 'BG', prompt: 'start the probe', transcript_path: bgFile });
-    await wait(300);
-    let before = sounds().length;
     const running = [{ id: 'm1', type: 'monitor', status: 'running' }];
-    append('BG', WS, done('Monitor started.'));
-    fireHook(tid, { hook_event_name: 'Stop', session_id: 'BG', transcript_path: bgFile, background_tasks: running });
-    await wait(1500);
+    const event = (i) => `<task-notification>\n<task-id>m1</task-id>\n<summary>Monitor event: "probe"</summary>\n<event>row ${i}</event>\n</task-notification>`;
+    const backgroundTurn = (i, reply) => { ask(tid1, 'S1', event(i)); stop(tid1, 'S1', { last_assistant_message: reply, background_tasks: running }); };
+
+    ask(tid1, 'S1', 'start the probe');
+    stop(tid1, 'S1', { last_assistant_message: 'Monitor started.', background_tasks: running });
+    await wait(600);
     assert.strictEqual(sounds().length, before + 1, 'a turn you started alerts even with tasks running');
     await commands['claude-terminal.clearAlerts']();
-    await wait(1600);
+    await settle();
 
-    before = sounds().length;
-    const event = '<task-notification>\n<task-id>m1</task-id>\n<summary>Monitor event: "probe"</summary>\n<event>row 1</event>\n</task-notification>';
-    fireHook(tid, { hook_event_name: 'UserPromptSubmit', session_id: 'BG', prompt: event, transcript_path: bgFile });
-    await wait(300);
-    append('BG', WS, prompt(event, { origin: { kind: 'task-notification' } }), done('Waiting.'));
-    fireHook(tid, { hook_event_name: 'Stop', session_id: 'BG', transcript_path: bgFile, background_tasks: running });
-    await wait(6500); // past the hook grace period: the transcript fallback must stay quiet too
-    assert.strictEqual(sounds().length, before, 'progress update, not a finish');
+    backgroundTurn(1, 'Waiting.');
+    await wait(2000);
+    backgroundTurn(2, 'Probe finished: not faster.'); // within the delay → the first hold is cancelled
+    await wait(2000);
+    assert.strictEqual(sounds().length, before + 1, 'progress updates stay quiet');
     assert.ok(!statusItems['claudeTerminal.bell'].visible);
+    await wait(2000);
+    assert.strictEqual(sounds().length, before + 2, 'quiet for 3 s → the last turn counts as finished');
+    assert.match(lastNotification(), /Probe finished: not faster\./);
+    await wait(2000);
+    assert.strictEqual(sounds().length, before + 2, 'exactly once');
 
-    fireHook(tid, { hook_event_name: 'UserPromptSubmit', session_id: 'BG', prompt: event.replace('row 1', 'EXIT_CODE=0'), transcript_path: bgFile });
-    await wait(300);
-    append('BG', WS, prompt(event, { origin: { kind: 'task-notification' } }), done('All done.'));
-    fireHook(tid, { hook_event_name: 'Stop', session_id: 'BG', transcript_path: bgFile, background_tasks: [] });
-    await wait(1500);
-    assert.strictEqual(sounds().length, before + 1, 'no tasks left: Claude really finished');
-    await commands['claude-terminal.clearAlerts']();
-  });
-
-  await t.test('a background turn followed by silence alerts after the delay; a new event cancels it', async () => {
-    const tid = t3.creationOptions.env.CLAUDE_TERMINAL_ID;
-    settings['notification.backgroundTurnDelaySeconds'] = 3;
-    await wait(1600);
-    const before = sounds().length;
-    const running = [{ id: 'm1', type: 'monitor', status: 'running' }];
-    const event = (n) => `<task-notification>\n<task-id>m1</task-id>\n<summary>Monitor event: "probe"</summary>\n<event>row ${n}</event>\n</task-notification>`;
-    const backgroundTurn = (n, reply) => {
-      fireHook(tid, { hook_event_name: 'UserPromptSubmit', session_id: 'BG', prompt: event(n), transcript_path: bgFile });
-      append('BG', WS, prompt(event(n), { origin: { kind: 'task-notification' } }), done(reply));
-      fireHook(tid, { hook_event_name: 'Stop', session_id: 'BG', transcript_path: bgFile, background_tasks: running });
-    };
-    backgroundTurn(2, 'Waiting.');
-    await wait(2000);
-    backgroundTurn(3, 'Probe finished: thetadatadx is not faster.'); // within the delay → first hold is cancelled
-    await wait(2000);
-    assert.strictEqual(sounds().length, before, 'nothing yet: 2s after the last turn');
-    await wait(2500);
-    assert.strictEqual(sounds().length, before + 1, 'quiet for 3s → the last turn counts as finished');
-    await wait(2000);
-    assert.strictEqual(sounds().length, before + 1, 'exactly one alert');
+    settings['notification.alertOnBackgroundTurns'] = true;
+    backgroundTurn(3, 'Row 3 seen.');
+    await wait(600);
+    assert.strictEqual(sounds().length, before + 3, 'alertOnBackgroundTurns: every such turn alerts at once');
+    delete settings['notification.alertOnBackgroundTurns'];
     delete settings['notification.backgroundTurnDelaySeconds'];
     await commands['claude-terminal.clearAlerts']();
   });
 
-  await t.test('hooked session: a long-running tool is not mistaken for a permission prompt', async () => {
-    const tid = t3.creationOptions.env.CLAUDE_TERMINAL_ID;
-    await wait(1600);
-    fireHook(tid, { hook_event_name: 'UserPromptSubmit', session_id: 'BG', prompt: 'build it', transcript_path: bgFile });
-    await wait(300);
+  await t.test('a nested claude -p run inheriting the terminal id is ignored and keeps the binding', async () => {
+    await settle();
     const before = sounds().length;
-    append('BG', WS, prompt('build it'), toolUse('Bash', { command: 'rm -rf dist' }));
-    await wait(8500); // longer than the ask delay + hook grace period
-    assert.strictEqual(sounds().length, before, 'hooks report real permission prompts; no timing guess');
-    append('BG', WS, toolResult(), done('Built.'));
-    fireHook(tid, { hook_event_name: 'Stop', session_id: 'BG', transcript_path: bgFile, background_tasks: [] });
+    const child = transcript('CHILD', { ...prompt('q'), entrypoint: 'sdk-cli' });
+    fireHook(tid1, { hook_event_name: 'SessionStart', session_id: 'CHILD', source: 'startup', transcript_path: child });
+    stop(tid1, 'CHILD', { transcript_path: child });
     await wait(1500);
-    assert.strictEqual(sounds().length, before + 1);
-    await commands['claude-terminal.clearAlerts']();
+    assert.strictEqual(sounds().length, before, 'no "finished" for the nested run');
+    ask(tid1, 'S1', 'go on');
+    stop(tid1, 'S1');
+    await wait(600);
+    assert.strictEqual(sounds().length, before + 1, 'parent still alerts');
+    vscode.window.state.focused = true;
+    await commands['claude-terminal.focusClaude']();
+    assert.strictEqual(vscode.window.activeTerminal, t1, 'binding intact');
+    lookAway();
   });
 
-  await t.test('user responding during the non-owner delay cancels the alert', async () => {
-    await commands['claude-terminal.clearAlerts']();
-    await wait(1600);
+  await t.test('an interactive restart in the same terminal re-binds it', async () => {
+    await settle();
+    const f = transcript('RESTART', { ...prompt('new work'), entrypoint: 'cli' });
+    fireHook(tid1, { hook_event_name: 'SessionStart', session_id: 'RESTART', source: 'startup', transcript_path: f });
+    ask(tid1, 'RESTART', 'new work');
     const before = sounds().length;
-    fireHook('', { hook_event_name: 'Stop', session_id: 'QUICK' });
+    stop(tid1, 'RESTART', { transcript_path: f });
+    await wait(800);
+    assert.strictEqual(sounds().length, before + 1);
+    assert.strictEqual(api.state().sessions.find((s) => s.id === 'RESTART').terminalId, tid1);
+    vscode.window.state.focused = true;
+    await commands['claude-terminal.focusClaude']();
+    assert.strictEqual(vscode.window.activeTerminal, t1);
+    lookAway();
+  });
+
+  await t.test('the user responding during the non-owner delay cancels the alert', async () => {
+    await commands['claude-terminal.clearAlerts']();
+    await settle();
+    const before = sounds().length;
+    stop('', 'QUICK');
     await wait(150);
-    fireHook('', { hook_event_name: 'UserPromptSubmit', session_id: 'QUICK', prompt: 'next' });
-    await wait(4000);
+    ask('', 'QUICK', 'next');
+    await wait(1500);
     assert.strictEqual(sounds().length, before);
     assert.ok(!statusItems['claudeTerminal.bell'].visible);
   });
 
-  await t.test('claude -p / SDK transcripts never alert', async () => {
-    const before = sounds().length;
-    append('SDK1', WS, { ...prompt('q'), entrypoint: 'sdk-cli' }, { ...done('a'), entrypoint: 'sdk-cli' });
-    await wait(1900);
-    assert.strictEqual(sounds().length, before);
+  await t.test('session list: recent transcripts from their head; claude -p runs are not listed', async () => {
+    transcript('LISTED', { type: 'summary', summary: 'Fix the login bug' }, { ...prompt('hello'), gitBranch: 'dev', entrypoint: 'cli' });
+    await commands['claude-terminal.refreshSessions']();
+    const listed = api.state().sessions.find((s) => s.id === 'LISTED');
+    assert.ok(listed, 'listed');
+    assert.strictEqual(listed.title, 'Fix the login bug');
+    assert.ok(!api.state().sessions.some((s) => s.id === 'CHILD'), 'sdk run not listed');
   });
 
   await t.test('send selection: relative to the Claude terminal cwd', async () => {
@@ -476,122 +389,88 @@ test('end to end', async (t) => {
     assert.strictEqual(vscode.window.activeTerminal.sent.at(-1), '@src/a.ts#L10-20 ');
   });
 
-  await t.test('workspace change drops out-of-scope sessions and their alerts', async () => {
-    append('S9', WS, prompt('p'), done('d'));
-    await wait(1900);
+  await t.test('a workspace change drops out-of-scope sessions and their alerts', async () => {
+    await settle();
+    ask('', 'S9', 'p');
+    stop('', 'S9');
+    await wait(1500);
     assert.ok(statusItems['claudeTerminal.bell'].visible);
     vscode.workspace.workspaceFolders = [{ uri: { fsPath: WS2 } }];
     onFoldersChanged.fire();
     assert.ok(!statusItems['claudeTerminal.bell'].visible);
     const before = sounds().length;
-    append('S9', WS, prompt('p2'), done('d2'));
-    await wait(1300);
+    ask('', 'S9', 'p2');
+    stop('', 'S9');
+    await wait(1500);
     assert.strictEqual(sounds().length, before);
     vscode.workspace.workspaceFolders = [{ uri: { fsPath: WS } }];
-  });
-
-  await t.test('two candidate terminals: no guessed binding, no wrong suppression/acknowledge', async () => {
-    for (const x of terminals.splice(0)) void x; // simulate closing all terminals
-    vscode.window.terminals = terminals;
-    await commands['claude-terminal.newSession']();
-    await commands['claude-terminal.newSession']();
-    const [A, B] = terminals;
-    assert.notStrictEqual(A.name, B.name, 'unique names');
-    append('AMB', WS, prompt('typed in A'));
-    await wait(1200);
-    lookAt(B);
-    const before = sounds().length;
-    append('AMB', WS, done('from A'));
-    await wait(1900);
-    assert.strictEqual(sounds().length, before + 1, 'not suppressed by looking at B');
-    onActiveTerminal.fire(B);
-    assert.ok(statusItems['claudeTerminal.bell'].visible, 'focusing B does not acknowledge A');
-    lookAway();
+    onFoldersChanged.fire();
     await commands['claude-terminal.clearAlerts']();
   });
 
   await t.test('panel mode never suppresses', async () => {
-    await wait(1600); // leave the previous test's sound de-bounce window
+    await settle();
     settings['terminal.location'] = 'panel';
-    lookAt(terminals[0]);
+    lookAt(t1);
     const before = sounds().length;
-    append('AMB', WS, prompt('x'), done('y'));
-    await wait(1900);
+    ask(tid1, 'RESTART', 'x');
+    stop(tid1, 'RESTART');
+    await wait(600);
     assert.strictEqual(sounds().length, before + 1);
     settings['terminal.location'] = 'editor';
     lookAway();
     await commands['claude-terminal.clearAlerts']();
   });
 
-  await t.test('stale transcripts never alert', async () => {
-    const old = new Date(Date.now() - 3 * 24 * 3600e3).toISOString();
+  await t.test("a hook from another window's terminal: bell only, no sound", async () => {
+    await settle();
     const before = sounds().length;
-    append('OLDSESS', WS, { ...prompt('ancient'), timestamp: old }, { ...done('ancient'), timestamp: old });
-    await wait(1300);
-    append('OLDSESS', WS, { type: 'summary', summary: 'Ancient' });
-    await wait(1300);
-    assert.strictEqual(sounds().length, before);
-  });
-
-  await t.test('foreign terminal hook: bell only, no sound', async () => {
-    fs.writeFileSync(SETTINGS, JSON.stringify(hooks.addHooks({}, process.platform)));
-    await wait(500);
-    const before = sounds().length;
-    fireHook('ct-other-window', { hook_event_name: 'Stop', session_id: 'F1' });
-    await wait(4000);
+    stop('ct-other-window', 'F1');
+    await wait(1000);
     assert.strictEqual(sounds().length, before);
     assert.ok(statusItems['claudeTerminal.bell'].visible);
     await commands['claude-terminal.clearAlerts']();
   });
 
-  await t.test('empty window only tracks its own terminals', async () => {
+  await t.test('an empty window only tracks its own terminals (wherever they run)', async () => {
+    await settle();
     vscode.workspace.workspaceFolders = undefined;
     const before = sounds().length;
-    append('E1', WS2, prompt('x'), done('not mine'));
-    await wait(1300);
+    stop('', 'E1', { cwd: WS2 });
+    await wait(1500);
     assert.strictEqual(sounds().length, before);
-    const mine = terminals[0].creationOptions.env.CLAUDE_TERMINAL_ID;
-    fireHook(mine, { hook_event_name: 'Stop', session_id: 'E2', cwd: '/anywhere' });
-    await wait(4000);
+    stop(tid1, 'E2', { cwd: '/anywhere' });
+    await wait(1500);
     assert.strictEqual(sounds().length, before + 1);
     vscode.workspace.workspaceFolders = [{ uri: { fsPath: WS } }];
     await commands['claude-terminal.clearAlerts']();
   });
 
-  await t.test('a session launched in our terminal alerts even if it runs outside the workspace', async () => {
-    await commands['claude-terminal.newSession']();
-    const sid = sidOf(terminals.at(-1));
-    await wait(1600);
-    const before = sounds().length;
-    append(sid, WS2, prompt('elsewhere'), done('ok'));
-    await wait(1300);
-    assert.strictEqual(sounds().length, before + 1);
+  await t.test('cancelling a resume keeps the alert', async () => {
+    await settle();
+    fireHook('', { hook_event_name: 'PreToolUse', session_id: 'R1', tool_name: 'AskUserQuestion', tool_input: { questions: [{ question: 'Which DB?' }] } });
+    await wait(1500);
+    assert.ok(statusItems['claudeTerminal.bell'].visible);
+    const count = terminals.length;
+    nextAnswer = undefined; // the user dismisses "Resume Anyway"
+    await commands['claude-terminal.openSession']('R1');
+    assert.strictEqual(terminals.length, count);
+    assert.ok(statusItems['claudeTerminal.bell'].visible, 'still pending');
     await commands['claude-terminal.clearAlerts']();
   });
 
-  await t.test('dir name that does not encode the workspace (long-path hashing) is resolved via its cwd', async () => {
-    await wait(1600);
-    const odd = path.join(HOME, '.claude', 'projects', '-very-long-path-truncated-1a2b3c');
-    fs.mkdirSync(odd, { recursive: true });
-    await wait(300);
-    const before = sounds().length;
-    fs.writeFileSync(path.join(odd, 'LONG.jsonl'), [entry('LONG', WS, prompt('x')), entry('LONG', WS, done('y'))].join('\n') + '\n');
-    await wait(1900);
-    assert.strictEqual(sounds().length, before + 1);
-    await commands['claude-terminal.clearAlerts']();
-  });
-
-  await t.test('no --session-id when user args already continue/resume', async () => {
-    settings['terminal.args'] = '--continue';
-    await commands['claude-terminal.newSession']();
-    assert.strictEqual(terminals.at(-1).sent[0], 'claude --continue');
-    settings['terminal.args'] = '';
-  });
-
-  await t.test('settings.json other keys survive install/uninstall', async () => {
+  await t.test('2.x hooks count as outdated; removing hooks keeps other settings and turns alerts off', async () => {
+    const v2 = hooks.addHooks({ env: { KEEP: '1' } }, process.platform);
+    delete v2.hooks.PreToolUse;
+    delete v2.hooks.PostToolUse;
+    fs.writeFileSync(SETTINGS, JSON.stringify(v2));
+    nextAnswer = undefined; // decline the update dialog
+    await commands['claude-terminal.installHooks']();
+    assert.strictEqual(api.state().hookState, 'outdated');
     await commands['claude-terminal.uninstallHooks']();
-    const s = JSON.parse(fs.readFileSync(SETTINGS, 'utf-8'));
-    assert.deepStrictEqual(s, {});
+    assert.deepStrictEqual(JSON.parse(fs.readFileSync(SETTINGS, 'utf-8')), { env: { KEEP: '1' } });
+    assert.strictEqual(api.state().hookState, 'none');
+    assert.match(statusItems['claudeTerminal.dnd'].text, /alerts off/);
   });
 
   ext.deactivate();
