@@ -12,7 +12,7 @@ const HEAD_READ_CONCURRENCY = 8;
  * @typedef {{
  *   id: string, file?: string, cwd?: string, title?: string, branch?: string,
  *   status: 'idle'|'running'|'done'|'attention', message?: string, updatedAt: number,
- *   terminalId?: string, turn: import('../core/hookEvents').Turn,
+ *   terminalId?: string, elsewhereAt?: number, turn: import('../core/hookEvents').Turn,
  * }} Session
  */
 

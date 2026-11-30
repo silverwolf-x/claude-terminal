@@ -8,6 +8,8 @@ const TERMINAL_NAME = 'Claude';
 const ENV_TID = 'CLAUDE_TERMINAL_ID';
 const SESSION_ID_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{5,127}$/;
 const STORE_KEY = 'sessionTerminals';
+const PID_KEY = 'terminalPids';
+const PID_TTL_MS = 7 * 24 * 3600 * 1000; // a shell pid can be reused by an unrelated terminal later
 
 function newTerminalId() {
   return `ct-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
@@ -26,17 +28,62 @@ class Terminals {
     this.lastActive = null;
   }
 
-  /** Terminals that survived a window reload carry their id in the environment. */
-  adoptExisting() {
-    for (const t of vscode.window.terminals) {
-      const id = t.creationOptions?.env?.[ENV_TID];
-      if (id) this.adopt(t, id, t.creationOptions.cwd?.fsPath || t.creationOptions.cwd);
-    }
+  /** Re-adopt our terminals after a window reload (also call for terminals that open later). */
+  async adoptExisting() {
+    await Promise.all(vscode.window.terminals.map((t) => this.readopt(t)));
   }
 
-  adopt(t, id, cwd) {
+  /**
+   * A terminal created in this session still carries its id in `creationOptions.env`. One that VS Code
+   * revived after a reload does not (empty creationOptions), but its shell keeps running, so the
+   * process id we remembered at creation identifies it.
+   * @returns {Promise<boolean>} adopted
+   */
+  async readopt(t) {
+    if (this.info.has(t)) return false;
+    const id = t.creationOptions?.env?.[ENV_TID];
+    if (id) {
+      this.adopt(t, id, t.creationOptions.cwd?.fsPath || t.creationOptions.cwd);
+      return true;
+    }
+    let pid;
+    try { pid = await t.processId; } catch {}
+    const known = pid && this.ctx.workspaceState.get(PID_KEY, {})[pid];
+    if (!known?.tid || this.byId.has(known.tid) || this.info.has(t)) return false;
+    this.adopt(t, known.tid, known.cwd, false);
+    return true;
+  }
+
+  /**
+   * Last resort for a revived terminal we have no pid for (created by an older version): a hook from
+   * an unknown terminal id, for this window's workspace, while exactly one unrecognised "Claude"
+   * terminal is open here, can only come from that terminal.
+   * @returns {boolean} adopted
+   */
+  adoptOrphan(tid, cwd) {
+    if (!tid || this.byId.has(tid)) return false;
+    const orphans = vscode.window.terminals.filter((t) => !this.info.has(t) && /^Claude( \(\d+\))?$/.test(t.name));
+    if (orphans.length !== 1) return false;
+    this.adopt(orphans[0], tid, cwd);
+    return true;
+  }
+
+  adopt(t, id, cwd, remember = true) {
     this.byId.set(id, t);
     this.info.set(t, { id, cwd });
+    if (remember) this.rememberPid(t, id, cwd);
+  }
+
+  /** Remember shell pid -> terminal id, so the terminal is recognised again after a reload. */
+  async rememberPid(t, id, cwd) {
+    let pid;
+    try { pid = await t.processId; } catch {}
+    if (!pid) return;
+    const now = Date.now();
+    const map = {};
+    for (const [k, v] of Object.entries(this.ctx.workspaceState.get(PID_KEY, {}))) if (now - (v?.at || 0) < PID_TTL_MS && v?.tid !== id) map[k] = v;
+    map[pid] = { tid: id, cwd, at: now };
+    await this.ctx.workspaceState.update(PID_KEY, map);
   }
 
   has(tid) { return this.byId.has(tid); }

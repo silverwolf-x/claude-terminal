@@ -90,6 +90,7 @@ const vscode = {
     onDidChangeActiveTerminal: onActiveTerminal.event,
     onDidChangeWindowState: () => ({ dispose() {} }),
     onDidCloseTerminal: () => ({ dispose() {} }),
+    onDidOpenTerminal: () => ({ dispose() {} }),
     showInformationMessage: answer, showWarningMessage: answer, showErrorMessage: answer,
     setStatusBarMessage: () => {},
   },
@@ -452,6 +453,26 @@ test('end to end', async (t) => {
     await wait(1000);
     assert.strictEqual(sounds().length, before);
     assert.ok(statusItems['claudeTerminal.bell'].visible);
+    await commands['claude-terminal.clearAlerts']();
+  });
+
+  await t.test('a terminal revived after a reload (no env) is recognised from its hooks; jump never opens a second copy', async () => {
+    await settle();
+    // VS Code revives persistent terminals with empty creationOptions, so the id in env is gone.
+    const revived = { name: 'Claude (9)', creationOptions: {}, sent: [], sendText(s) { this.sent.push(s); }, show() { vscode.window.activeTerminal = revived; onActiveTerminal.fire(revived); } };
+    terminals.push(revived);
+    const count = terminals.length;
+    const before = sounds().length;
+    ask('ct-revived', 'RV1', 'long job');
+    stop('ct-revived', 'RV1', { last_assistant_message: 'Finished.' });
+    await wait(1000);
+    assert.strictEqual(api.state().sessions.find((s) => s.id === 'RV1').terminalId, 'ct-revived', 'bound to the revived terminal');
+    assert.strictEqual(sounds().length, before + 1, 'this window alerts: the terminal is ours');
+    vscode.window.activeTerminal = undefined;
+    await commands['claude-terminal.focusClaude']();
+    assert.strictEqual(vscode.window.activeTerminal, revived, 'jump shows the existing terminal');
+    assert.strictEqual(terminals.length, count, 'no new terminal, no --resume');
+    lookAway();
     await commands['claude-terminal.clearAlerts']();
   });
 

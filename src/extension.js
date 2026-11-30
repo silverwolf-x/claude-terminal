@@ -126,8 +126,12 @@ function onHookEvent(tid, ev, key) {
   if (!ev || typeof ev !== 'object' || !ev.session_id) return;
   if (childSessions.has(ev.session_id) || !isInScope(ev.cwd, tid)) return;
   usage.markDirty();
+  // A revived terminal we lost track of: only when the session is inside one of this window's folders.
+  if (tid && !terminals.has(tid) && ev.cwd && vscode.workspace.workspaceFolders?.some((f) => util.isPathInside(ev.cwd, f.uri.fsPath))
+    && terminals.adoptOrphan(tid, ev.cwd)) out.info('Recognised a reopened Claude terminal from its hook events');
   const s = sessions.ensure(ev.session_id, { cwd: ev.cwd, file: ev.transcript_path });
   const ours = !!tid && terminals.has(tid);
+  if (tid && !ours) s.elsewhereAt = Date.now(); // running in a terminal this window doesn't own
   if (ours && s.terminalId !== tid) {
     const verdict = classifyOtherSession(tid, s, ev);
     if (verdict === 'nested') {
@@ -285,7 +289,8 @@ async function openSession(sid) {
   const t = terminals.forSession(sid);
   if (t) { terminals.show(t); alerts.acknowledge(sid); return; }
   const s = sessions.get(sid);
-  if (s && Date.now() - s.updatedAt < 2 * 60 * 1000 && (s.status === 'running' || s.status === 'attention')) {
+  const elsewhere = s?.elsewhereAt && Date.now() - s.elsewhereAt < 6 * 3600 * 1000;
+  if (s && (elsewhere || (Date.now() - s.updatedAt < 2 * 60 * 1000 && (s.status === 'running' || s.status === 'attention')))) {
     const pick = await vscode.window.showWarningMessage(
       'This session looks active in another terminal or window. Resuming it here as well would run it twice.',
       { modal: true }, 'Resume Anyway');
@@ -393,7 +398,7 @@ function activate(context) {
   alerts.treeView = treeView;
   context.subscriptions.push(tree, treeView);
 
-  terminals.adoptExisting();
+  terminals.adoptExisting().then(() => { terminals.restoreBindings(); refreshTree(); }).catch((e) => out.warn(`Terminals: ${e.message}`));
   refreshHookState();
   try {
     settingsWatcher = fs.watch(CLAUDE_DIR, (_e, name) => { if (name === 'settings.json') refreshHookState(); });
@@ -457,6 +462,10 @@ function activate(context) {
       const t = vscode.window.activeTerminal;
       const sid = t && terminals.infoOf(t)?.sessionId;
       if (st.focused && sid && terminals.isLookingAt(sid)) alerts.acknowledge(sid);
+    }),
+    vscode.window.onDidOpenTerminal((t) => {
+      // Terminals VS Code revives after a reload can appear after activation.
+      terminals.readopt(t).then((ok) => { if (ok) { terminals.restoreBindings(); refreshTree(); } }).catch(() => {});
     }),
     vscode.window.onDidCloseTerminal((t) => {
       const info = terminals.closed(t);
