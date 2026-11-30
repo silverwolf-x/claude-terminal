@@ -10,12 +10,12 @@ Status: implemented
 
 ## Decision
 
-- **回合来源**：只由 `<task-notification>` 开启、期间没有人工输入的回合，算作“自动回合”。hook 路径在 `UserPromptSubmit` 时看 `prompt` 文本，在 `Stop` 时结算。transcript 路径用 `origin.kind` 或文本前缀判断，判定逻辑在 `transcript.analyze()` 的 `autoTurn` 字段。
-- **是否压制**：自动回合结束时，如果后台任务仍在运行，就不立即报“完成”。“仍在运行”的判断：hook 有 `background_tasks` 字段时，看其中是否有 `running`/`pending` 状态的任务（`hooks.runningBackgroundTasks`）；老版本 Claude Code 没有这个字段时，看最后一条通知是否缺少 `<status>completed|failed|killed|stopped</status>`。被压制的回合仍记入 `lastAlert`，避免 transcript 兜底在 grace 期后补响。
-- **延迟补报**：被压制的回合会按会话挂一个计时器（`backgroundTimers`，时长为 `notification.backgroundTurnDelaySeconds`，默认 180 秒）。期间如有新的 `UserPromptSubmit`（人工的或自动的），或 transcript 出现晚于该回合的新活动，计时器就取消；到期仍无动静，就把这最后一个回合当作“完成”报一次。这样永不退出的 Monitor（如 `tail -F`）的最终总结也能响，中间的进度回合仍然不响。设为 0 表示这类回合永不提醒。
-- 人工发起的回合一律立即报警，即使后台任务还在运行。设置 `notification.alertOnBackgroundTurns` 后，每个自动回合也立即报警。
-- 有可用 hook 的会话不再启用授权时间猜测（`checkTranscript` 的 `tool` 分支）。`ask`（AskUserQuestion / ExitPlanMode）属于确定性检测，保留不变。
-- `<task-notification>` 不再计入 `isRealPrompt`，也就不会被拿来当会话标题或 prompt 时间。
+- **回合来源**：只由 `<task-notification>` 开启、期间没有人工输入的回合，算作“自动回合”。`UserPromptSubmit` 时看 `prompt` 文本，`Stop` 时结算；逻辑在纯函数 `core/hookEvents.reduce()` 里。如果某个窗口没看到这一回合的开头（例如回合中途才打开窗口），按普通回合处理并正常提醒。
+- **是否压制**：自动回合结束时，如果 `Stop` 的 `background_tasks` 里还有 `running`/`pending` 的任务（`hookEvents.runningBackgroundTasks`），就不立即报“完成”，而是返回 `hold`。老版本 Claude Code 没有 `background_tasks` 字段，按 0 个任务处理，照常提醒。
+- **延迟补报**：`host/alerts.hold()` 为每个会话挂一个计时器，时长为 `notification.backgroundTurnDelaySeconds`，默认 180 秒。期间只要来了新的 `UserPromptSubmit` 或 `SessionStart`（人工或自动的都算），就会产生 `ack`，计时器取消；到期仍无动静，就把最后这个回合当作“完成”报一次。这样永不退出的 Monitor（如 `tail -F`）的最终总结也能响，中间的进度回合仍然不响。设为 0 表示这类回合永不提醒。
+- 人工发起的回合一律立即提醒，即使后台任务还在运行。设置 `notification.alertOnBackgroundTurns` 后，每个自动回合也立即提醒。
+- 授权时间猜测已随 transcript 检测整体删除，授权提醒只来自 `Notification` hook；见 [hooks-only-alerts](../architecture/2026-11-30-hooks-only-alerts.md)。
+- `<task-notification>` 不会被用作会话标题（`reduce` 的 `title` 只取人工输入的 prompt，`transcriptHead.isHumanPrompt` 也会排除它）。
 
 ## Alternatives considered
 
@@ -31,4 +31,4 @@ Status: implemented
 
 ## Verification
 
-`test/core.test.js` 的 `turns started only by task notifications…` 和 `running background tasks…` 用例覆盖判定逻辑。`test/extension.test.js` 的 `background task turns stay quiet…`、`a background turn followed by silence alerts after the delay…`（延迟补报和取消）和 `hooked session: a long-running tool…` 三个 e2e 用例在 GitHub Actions 的 macOS job 中运行。
+`test/core.test.js` 的 `background task turns are held while tasks run…` 和 `task notification text and background task counting` 覆盖判定逻辑；`test/extension.test.js` 的 `background task turns are held; a quiet period alerts once; a new event cancels the hold` 在 GitHub Actions 的 macOS job 上，用真实 hook 命令验证延迟补报、取消以及 `alertOnBackgroundTurns`。

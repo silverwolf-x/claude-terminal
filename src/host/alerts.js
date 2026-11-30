@@ -179,7 +179,9 @@ class Alerts {
     if (sid && this.terminals.forSession(sid) === t) this.acknowledge(sid);
   }
 
+  /** "Clear Alerts": pending alerts, and held background-turn alerts that would fire later. */
   clear() {
+    for (const sid of [...this.holdTimers.keys()]) this.cancelHold(sid);
     for (const sid of [...this.pending.keys()]) this.acknowledge(sid);
   }
 

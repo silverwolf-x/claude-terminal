@@ -115,7 +115,7 @@ function onHookEvent(tid, ev, key) {
     const verdict = classifyOtherSession(tid, s, ev);
     if (verdict === 'nested') {
       childSessions.set(s.id, Date.now());
-      sessions.delete(s.id);
+      forgetSession(s.id); // also drops anything it raised while still classified 'unknown'
       out.debug('Ignoring hook event from a nested claude -p run');
       return;
     }
@@ -432,7 +432,7 @@ function activate(context) {
     }),
     vscode.window.onDidCloseTerminal((t) => {
       const info = terminals.closed(t);
-      if (info?.sessionId) alerts.acknowledge(info.sessionId);
+      if (info?.sessionId) alerts.forget(info.sessionId); // a held alert must not fire for a closed session
       refreshTree();
     }),
     vscode.workspace.onDidChangeConfiguration((e) => {

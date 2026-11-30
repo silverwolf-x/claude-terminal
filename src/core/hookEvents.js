@@ -56,7 +56,10 @@ function askMessage(ev) {
 function reduce(turn, ev, now) {
   switch (ev?.hook_event_name) {
     case 'SessionStart':
+      // Compaction (auto or /compact) restarts the context but not the work: keep the turn going.
+      if (ev.source === 'compact') return { ack: true };
       turn.turnOpen = false;
+      turn.turnAuto = turn.turnHuman = false;
       return { status: 'idle', ack: true };
 
     case 'UserPromptSubmit': {
@@ -73,7 +76,9 @@ function reduce(turn, ev, now) {
       // Only a turn we saw start entirely from task notifications counts as automatic; a window
       // that missed the start (e.g. opened mid-turn) treats it as a normal turn and alerts.
       const autoTurn = !!turn.turnAuto && !turn.turnHuman;
+      // Close the turn completely: a next turn whose UserPromptSubmit we never saw must not inherit it.
       turn.turnOpen = false;
+      turn.turnAuto = turn.turnHuman = false;
       const message = summarize(ev.last_assistant_message || '');
       const running = runningBackgroundTasks(ev);
       if (autoTurn && running > 0) {

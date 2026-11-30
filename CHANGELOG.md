@@ -1,10 +1,25 @@
 # Changelog
 
 ## Unreleased
+
+**Breaking: alerts now come only from Claude Code hooks.**
+- Until the hooks are installed, the status bar shows "Claude alerts off"; one click installs them.
+- Transcript-based detection is removed: polling session files, emulating permission rules, and the timing-based "permission needed" guess. That guessing was the source of false alarms, for example a long command that auto mode approved ringing as *needs your input*.
+- New hooks: `PreToolUse` / `PostToolUse`, scoped to `AskUserQuestion` and `ExitPlanMode` only. Questions and plan reviews alert exactly, and clear when answered. Hooks installed by 2.x are reported as outdated, with a one-click update.
+- The *finished* alert shows Claude's last message, taken from the `Stop` hook.
+- New sessions start as plain `claude`; the terminal is identified by the hook, so `--session-id` is no longer added.
+- Removed settings: `notification.detectPermissionPrompts`, `notification.permissionDelaySeconds`, `terminal.assignSessionId`, and the 1.x `notification.sound`.
+- Removed phone push providers: Bark and Telegram. Use a webhook (both accept one) or ntfy. Existing Bark/Telegram users get a notice, and turning push off also deletes the old credentials.
+
+**Performance**
+- Session transcripts are no longer read while Claude works. The session list reads only the first 64 KB of each recent transcript, asynchronously.
+- All file access in the extension host is asynchronous. One watcher on the events directory replaces one watcher per project directory.
+- Usage is recomputed only when hook activity says something changed, plus every 5 minutes.
+
+**Other changes**
 - Usage cost now comes from a public price snapshot (LiteLLM `model_prices_and_context_window.json`) instead of a hard-coded table. Any model with an official vendor price is priced (Claude, GPT, Gemini, DeepSeek, Grok, Kimi, GLM, Qwen, Mistral…). Only the maker's own list price is used, never reseller, gateway or cloud prices. The snapshot is refreshed daily and cached, and the built-in table is used only as a fallback. Cache-read, 1-hour cache and long-context (>200k) prices come from the snapshot. New setting `usage.pricingUrl`; leave it empty to stay offline.
 - No more *finished* alerts for intermediate turns: when Claude only answers a background task event (`<task-notification>` from a Monitor or a background command) while tasks are still running, the alert is held back. If nothing new happens within `notification.backgroundTurnDelaySeconds` (default 180 s), the last turn counts as finished and alerts. This also catches the final summary of a Monitor that never exits. `notification.alertOnBackgroundTurns` alerts for every such turn immediately.
-- Sessions with working hooks no longer get the timing-based "permission needed" guess. A long command that auto mode approved no longer rings as *needs your input*.
-- Task notifications are no longer used as session titles or prompt times.
+- Task notifications are no longer used as session titles.
 
 ## 2.0.3
 - Editor title button now uses the colored logo instead of a dark monochrome icon.

@@ -34,9 +34,9 @@ class PushService {
     return { provider: this.cfg('push.provider'), ntfyServer: this.cfg('push.ntfyServer'), ...this.secrets };
   }
 
+  /** Only supported providers count; a leftover removed one (bark, telegram) means "off". */
   enabled() {
-    const p = this.cfg('push.provider');
-    return !!p && p !== 'none';
+    return push.PROVIDERS.includes(this.cfg('push.provider'));
   }
 
   allowedNow(kind) {

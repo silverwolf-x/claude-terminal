@@ -495,4 +495,74 @@ test('transcript head reads only the start and drops a cut-off last line', async
   assert.deepStrictEqual(transcriptHead.readHeadSync(f, 4096).length, 1);
 });
 
+test('compaction keeps the turn going; a turn whose start was missed does not inherit the last one', () => {
+  const turn = {};
+  hookEvents.reduce(turn, UP(note()), 1);
+  assert.deepStrictEqual(hookEvents.reduce(turn, { hook_event_name: 'SessionStart', source: 'compact' }, 2), { ack: true }, 'no status change mid-turn');
+  assert.ok(hookEvents.reduce(turn, STOP({ background_tasks: RUNNING }), 3).hold, 'still the same automatic turn after compaction');
+  assert.strictEqual(hookEvents.reduce(turn, STOP({ background_tasks: RUNNING }), 4).alert.kind, 'done', 'next turn (prompt event missed) alerts normally');
+  const fresh = {};
+  hookEvents.reduce(fresh, UP(note()), 1);
+  hookEvents.reduce(fresh, { hook_event_name: 'SessionStart', source: 'clear' }, 2);
+  assert.strictEqual(hookEvents.reduce(fresh, STOP({ background_tasks: RUNNING }), 3).alert.kind, 'done', '/clear starts over');
+});
+
+// ── hook events directory watcher ──
+const { EventsWatcher } = require('../src/host/eventsWatcher');
+const settle = (ms = 30) => new Promise((r) => setTimeout(r, ms));
+/** The watcher scans on its own (fs.watch + poll); wait for its deliveries instead of racing it. */
+const until = async (cond, ms = 6000) => { for (const end = Date.now() + ms; !cond() && Date.now() < end;) await settle(50); };
+const eventFile = (dir, name, ev) => fs.writeFileSync(path.join(dir, `${name}.json`), JSON.stringify({ tid: 't', event: ev }));
+
+test('events watcher: no replay of old files, in-order delivery, exactly once', async () => {
+  const dir = path.join(tmp, 'events-order');
+  fs.mkdirSync(dir, { recursive: true });
+  eventFile(dir, '0-old', { hook_event_name: 'Stop', session_id: 'OLD' });
+  const got = [];
+  const w = new EventsWatcher(dir, (tid, ev, key) => got.push([ev.session_id, key]), { error() {} });
+  await w.start();
+  // Written in one go (no event-loop turn in between), so the watcher sees both in the same scan.
+  eventFile(dir, '2-b', { hook_event_name: 'Stop', session_id: 'B' });
+  eventFile(dir, '1-a', { hook_event_name: 'UserPromptSubmit', session_id: 'A' });
+  const past = new Date(Date.now() - 5000);
+  fs.utimesSync(path.join(dir, '1-a.json'), past, past); // older mtime → delivered first, whatever the name
+  fs.writeFileSync(path.join(dir, '3-c.json.tmp'), 'partial'); // not renamed yet → ignored
+  await until(() => got.length >= 2);
+  await w.scan();
+  await settle(200);
+  w.stop();
+  assert.deepStrictEqual(got, [['A', '1-a.json'], ['B', '2-b.json']]);
+});
+
+test('events watcher: an unreadable file is retried, not dropped', { skip: process.platform === 'win32' || process.getuid?.() === 0 }, async () => {
+  const dir = path.join(tmp, 'events-retry');
+  fs.mkdirSync(dir, { recursive: true });
+  const got = [];
+  const w = new EventsWatcher(dir, (tid, ev) => got.push(ev.session_id), { error() {} });
+  await w.start();
+  eventFile(dir, '1-locked', { hook_event_name: 'Stop', session_id: 'L' });
+  fs.chmodSync(path.join(dir, '1-locked.json'), 0o000);
+  await w.scan();
+  await settle(300);
+  assert.deepStrictEqual(got, [], 'not readable yet');
+  fs.chmodSync(path.join(dir, '1-locked.json'), 0o644);
+  await until(() => got.length >= 1);
+  await settle(200);
+  w.stop();
+  assert.deepStrictEqual(got, ['L'], 'delivered once readable, exactly once');
+});
+
+test('events watcher: stop/start while starting leaves exactly one watcher', async () => {
+  const dir = path.join(tmp, 'events-race');
+  const w = new EventsWatcher(dir, () => {}, { error() {} });
+  const first = w.start();
+  w.stop();
+  const second = w.start();
+  await Promise.all([first, second]);
+  assert.strictEqual(w.timers.length, 2, 'one poll + one gc interval, not two of each');
+  w.stop();
+  assert.strictEqual(w.timers.length, 0);
+  await settle();
+});
+
 test.after(() => fs.rmSync(tmp, { recursive: true, force: true }));

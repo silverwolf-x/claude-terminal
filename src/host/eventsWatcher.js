@@ -9,6 +9,7 @@ const POLL_MS = 3000; // fs.watch misses events on some file systems (network dr
 const DEBOUNCE_MS = 50;
 const GC_MS = 5 * 60 * 1000;
 const EVENT_TTL_MS = 10 * 60 * 1000;
+const MAX_READ_ATTEMPTS = 5;
 
 class EventsWatcher {
   /**
@@ -21,7 +22,10 @@ class EventsWatcher {
     this.onEvent = onEvent;
     this.log = log;
     this.seen = new Set();
+    /** name -> failed reads (e.g. a file locked by antivirus on Windows); retried a few times */
+    this.failures = new Map();
     this.running = false;
+    this.gen = 0; // bumped by start/stop: an outdated start() never installs watchers
     this.scanning = false;
     this.again = false;
     this.watcher = null;
@@ -32,9 +36,12 @@ class EventsWatcher {
   async start() {
     if (this.running) return;
     this.running = true;
+    const gen = ++this.gen;
     try { await fs.promises.mkdir(this.dir, { recursive: true }); } catch {}
-    try { for (const n of await fs.promises.readdir(this.dir)) this.seen.add(n); } catch {}
-    if (!this.running) return; // stopped while starting
+    let existing = [];
+    try { existing = await fs.promises.readdir(this.dir); } catch {}
+    if (!this.running || gen !== this.gen) return; // stopped (or restarted) while starting
+    for (const n of existing) this.seen.add(n);
     try {
       this.watcher = fs.watch(this.dir, () => this.schedule());
       this.watcher.on('error', () => {});
@@ -44,6 +51,7 @@ class EventsWatcher {
 
   stop() {
     this.running = false;
+    this.gen++;
     try { this.watcher?.close(); } catch {}
     this.watcher = null;
     for (const t of this.timers) clearInterval(t);
@@ -65,6 +73,7 @@ class EventsWatcher {
       try { names = await fs.promises.readdir(this.dir); } catch { return; }
       const listed = new Set(names);
       for (const n of this.seen) if (!listed.has(n)) this.seen.delete(n);
+      for (const n of this.failures.keys()) if (!listed.has(n)) this.failures.delete(n);
       const fresh = (await Promise.all(names
         .filter((n) => n.endsWith('.json') && !this.seen.has(n))
         .map(async (n) => {
@@ -73,9 +82,17 @@ class EventsWatcher {
         .filter(Boolean)
         .sort((a, b) => a.t - b.t || a.n.localeCompare(b.n));
       for (const { n } of fresh) {
+        let text;
+        try {
+          text = await fs.promises.readFile(path.join(this.dir, n), 'utf-8');
+        } catch {
+          // Retry on the next scan; give up after a few attempts so a broken file can't block forever.
+          const tries = (this.failures.get(n) || 0) + 1;
+          if (tries < MAX_READ_ATTEMPTS) { this.failures.set(n, tries); continue; }
+        }
+        this.failures.delete(n);
         this.seen.add(n);
-        let parsed = null;
-        try { parsed = hooks.parseHookLine((await fs.promises.readFile(path.join(this.dir, n), 'utf-8')).trim()); } catch {}
+        const parsed = text === undefined ? null : hooks.parseHookLine(text.trim());
         if (!parsed || !this.running) continue;
         try { this.onEvent(parsed.tid, parsed.event, n); } catch (e) { this.log.error(`Hook event failed: ${e.message}`); }
       }

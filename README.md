@@ -12,11 +12,11 @@ Claude Code often runs for minutes at a time. Most of that time you're either wa
 
 ### 🔔 Alerts
 - **Two kinds of alert**: *finished* and *needs your input* (permission prompt, question, plan review), each with its own sound.
-- **Permission detection without setup.** The extension reads your `permissions.allow / deny / ask` rules and the current permission mode. It stays quiet for tool calls that run automatically (for example `Read` or `npm run check*`) and alerts you quickly when a call will need your approval.
-- **Precise mode (optional).** One command installs Claude Code hooks for exact events, and each alert is linked to the terminal tab it came from.
+- **Exact, from Claude Code itself.** Alerts come from Claude Code hooks, which the extension installs with one click. There is no guessing from timings or transcripts, so a long command that auto mode approved never rings as "needs your input". Each alert is linked to the terminal tab it came from.
+- **Background work aware.** Progress updates from Monitors or background commands don't ring. The final summary does (see [Alerts](#alerts)).
 - **Task duration** in the alert ("finished · my-app (3m 12s)"). You can also set a minimum duration so quick answers don't trigger an alert.
 - **Desktop notifications** when VS Code is in the background (macOS, Windows, Linux).
-- **📱 Phone push** through **ntfy**, **Bark**, **Telegram** or any **webhook**. A push is sent only if the alert is still unanswered after N seconds and you're away from VS Code.
+- **📱 Phone push** through **ntfy** or any **webhook**. A push is sent only if the alert is still unanswered after N seconds and you're away from VS Code.
 - **No noise.** It stays quiet if you're already looking at that session. Each window only tracks its own workspace, so other windows don't repeat the alert. You can also mute everything (Do Not Disturb), set **quiet hours**, or turn on an optional **repeat reminder** and **voice announcement**.
 - **Sound control.** Adjustable volume, 14 macOS sounds with live preview, or any wav/mp3/aiff file on every platform.
 
@@ -36,31 +36,28 @@ The extension also has **Continue Last Conversation** and **Resume a Conversatio
 ### 📊 Usage
 The status bar shows today's token usage across all sessions, broken down by model, with an estimate at public API prices. Prices come from a public snapshot ([LiteLLM's `model_prices_and_context_window.json`](https://github.com/BerriAI/litellm/blob/main/model_prices_and_context_window.json), because model vendors have no pricing API). Only each vendor's **official** price for its own models is used: Anthropic for Claude, OpenAI for GPT, Google for Gemini, DeepSeek, xAI, Moonshot, Z.ai (GLM), Alibaba (Qwen), Mistral and others. Reseller, gateway and cloud listings are ignored, so a model reached through Bedrock or OpenRouter still shows its maker's list price, and a model with no official price is left unpriced. The snapshot is downloaded at most once a day and cached in `~/.claude/claude-terminal-state/`. That download is a plain GET and sends none of your data. If it fails, the last cached copy is used, then a built-in table (Claude only). Set `claudeTerminal.usage.pricingUrl` to another snapshot, or leave it empty to stay offline. `claudeTerminal.usage.customPricing` overrides both.
 
-## Precise mode
+## Alerts
 
-Run **Claude Terminal: Enable Precise Alerts**. This adds `SessionStart`, `UserPromptSubmit`, `Notification` and `Stop` hooks to `~/.claude/settings.json`.
+Alerts need Claude Code hooks. On first start the extension offers to install them, and until you do, the status bar shows **Claude alerts off**; click it to install. You can also run **Claude Terminal: Enable Alerts (Install Claude Code Hooks)**. This adds `SessionStart`, `UserPromptSubmit`, `Notification` and `Stop` hooks to `~/.claude/settings.json`. It also adds `PreToolUse` / `PostToolUse` hooks, scoped to `AskUserQuestion` and `ExitPlanMode` only, so ordinary tool calls never run a hook.
 
 - Your other settings and hooks are kept. The file is updated atomically, a timestamped backup is saved, and symlinked dotfiles are written through.
 - Each hook writes one small file to `~/.claude/claude-terminal-events/`. Files older than an hour are deleted automatically. Nothing leaves your machine.
-- To undo it, run **Remove Claude Code Hooks**. Uninstalling the extension removes the hooks too.
+- Sessions that were already running when you installed the hooks are picked up after they restart.
+- To undo it, run **Remove Claude Code Hooks**. Uninstalling the extension removes the hooks too. Without hooks the extension still runs Claude, lists sessions and shows usage, but it doesn't alert.
 - Background work: when Claude only answers an event from a background task (a Monitor or a background command, delivered as `<task-notification>`) and tasks are still running, the *finished* alert is held back. If no new prompt or event arrives within `claudeTerminal.notification.backgroundTurnDelaySeconds` (default 180 s), that last turn counts as finished and you are alerted. This catches Claude's final summary even when a Monitor never exits (e.g. `tail -F`), without a ring for every progress update. Turns you start yourself always alert at once. Set the delay to `0` to never alert for these turns, or turn on `claudeTerminal.notification.alertOnBackgroundTurns` to alert for each of them immediately.
-- With hooks working, real permission prompts arrive as `Notification` events, so the timing-based guess (used without hooks) is switched off for that session. A long command that auto mode approved won't ring as "needs your input".
-- `~/.claude` is shared by VS Code, Insiders, Cursor and other editors. If you use this extension in more than one of them, uninstalling it from one also removes the hooks for the others. Run **Enable Precise Alerts** again there.
-- Without precise mode, sessions started from this extension are still linked to their terminal exactly, because they launch with `claude --session-id <uuid>`. If your `terminal.command` is a wrapper that doesn't accept Claude Code flags, turn off `claudeTerminal.terminal.assignSessionId`.
+- `~/.claude` is shared by VS Code, Insiders, Cursor and other editors. If you use this extension in more than one of them, uninstalling it from one also removes the hooks for the others. Run **Enable Alerts** again there.
 
 ## Phone notifications
 
 Run **Claude Terminal: Set Up Phone Notifications…** and pick one:
 - **ntfy** – free and no account needed. Install the ntfy app and subscribe to the topic the setup generates.
-- **Bark** (iOS) – paste your `https://api.day.app/<key>` URL.
-- **Telegram** – a bot token from @BotFather plus your chat ID.
-- **Webhook** – receives a POST with JSON `{title, message, kind}`.
+- **Webhook** – receives a POST with JSON `{title, message, kind}`. Use it for Bark, Telegram, Slack, Discord, Feishu, Home Assistant or anything else that accepts a webhook.
 
 Credentials are stored in VS Code's secure storage, not in `settings.json`. By default a push only says *"Claude finished"* or *"Claude needs your input"*. The `claudeTerminal.push.content` setting can add the project name, or the reply summary and the command waiting for approval. A push is sent only if the alert is still unanswered after `push.delaySeconds` and no VS Code window is focused.
 
 ## Privacy & security
 
-- Everything is processed locally. The only network requests are the phone pushes you configure.
+- Everything is processed locally. The only network requests are the phone pushes you configure and the daily download of the public price list (a plain GET; set `claudeTerminal.usage.pricingUrl` to empty to turn it off).
 - Settings that run commands or reach the network (`terminal.command`, `terminal.args`, custom sound files, push provider and server) can only be set in **user** settings. A repository's `.vscode/settings.json` cannot change them.
 
 ## Requirements
