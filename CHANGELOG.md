@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 12.0.3
 
 **Breaking: alerts now come only from Claude Code hooks.**
 - Until the hooks are installed, the status bar shows "Claude alerts off"; one click installs them.
