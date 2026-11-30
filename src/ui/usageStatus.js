@@ -177,9 +177,9 @@ class UsageStatus {
 
     const share = (k) => (t.cost > 0 ? t.costBy[k] / t.cost : 0);
     md.appendMarkdown([
-      `| | Tokens |${showCost ? ' Cost | Share of cost |' : ''}`,
-      `|:--|--:|${showCost ? '--:|:--|' : ''}`,
-      ...KINDS.map(([k, label]) => `| ${label} | ${fmt(t[k])} |${showCost ? ` ${money(t.costBy[k])} | \`${limits.bar(share(k), 10)}\` ${pct(share(k))} |` : ''}`),
+      `| | Tokens |${showCost ? ' Cost | Share |' : ''}`,
+      `|:--|--:|${showCost ? '--:|--:|' : ''}`,
+      ...KINDS.map(([k, label]) => `| ${label} | ${fmt(t[k])} |${showCost ? ` ${money(t.costBy[k])} | ${pct(share(k))} |` : ''}`),
     ].join('\n') + '\n\n');
 
     if (models.length > 1) {
@@ -199,6 +199,13 @@ class UsageStatus {
       md.appendMarkdown('**Plan limits** — _no Claude subscription token (`sk-ant-oat…`) in `~/.claude/settings.json` or `~/.claude/.credentials.json`._\n\n');
       return;
     }
+    // Every token failed the same way (e.g. offline): one line, not one row per token.
+    const errors = new Set(this.limits.map((r) => (r.ok ? null : r.error)));
+    if (errors.size === 1 && !errors.has(null)) {
+      const n = this.limits.length;
+      md.appendMarkdown(`**Plan limits** $(error) ${cell([...errors][0])}${n > 1 ? ` _(all ${n} tokens)_` : ''}\n\n`);
+      return;
+    }
     const cols = new Map();
     for (const r of this.limits) if (r.ok) for (const w of r.windows) if (!cols.has(w.id)) cols.set(w.id, w.label);
     const rank = (id) => (id === '5h' ? 0 : id === '7d' ? 1 : 2);
@@ -213,7 +220,7 @@ class UsageStatus {
       return `\`${limits.bar(w.utilization, 10)}\` ${pct(w.utilization)}${flag}${when ? `<br>${when}` : ''}`;
     };
     const rows = this.limits.map((r) => {
-      const name = `\`${short(r.name)}\`${r.active ? '<br>_in use_' : ''}`;
+      const name = `${r.active ? '$(check) ' : ''}\`${short(r.name)}\``;
       if (!r.ok) return `| ${name} | $(error) ${cell(r.error)} |${' |'.repeat(Math.max(0, ids.length - 1))}`;
       return `| ${name} | ${ids.map((id) => windowCell(r.windows.find((w) => w.id === id))).join(' | ')} |`;
     });
@@ -233,7 +240,7 @@ class UsageStatus {
       notes.push(`Cost at ${src}; subscriptions bill differently.`);
       if (t.unpricedTokens) notes.push(`${fmt(t.unpricedTokens)} tokens from models without an official price are not priced.`);
     }
-    if (this.cfg('usage.showLimits') && this.limitsAt) notes.push(`Limits checked ${at(this.limitsAt)}.`);
+    if (this.cfg('usage.showLimits') && this.limitsAt) notes.push(`Limits checked ${at(this.limitsAt)}${this.limits.length > 1 && this.limits.some((r) => r.ok) ? ' ($(check) = token in use)' : ''}.`);
     md.appendMarkdown(`---\n\n${notes.length ? `_${notes.join(' ')}_ ` : ''}[$(refresh) Refresh](command:${REFRESH_COMMAND})`);
   }
 
