@@ -414,7 +414,7 @@ function activate(context) {
   reg('claude-terminal.installHooks', () => installHooks(false));
   reg('claude-terminal.uninstallHooks', uninstallHooks);
   reg('claude-terminal.clearAlerts', () => alerts.clear());
-  reg('claude-terminal.refreshUsage', () => usage.update(true));
+  reg('claude-terminal.refreshUsage', () => { usage.update(true); usage.refreshLimits(true); });
   reg('claude-terminal.showLog', () => out.show());
 
   context.subscriptions.push(
@@ -470,6 +470,7 @@ function deactivate() {
   for (const t of intervals.splice(0)) clearInterval(t);
   pushService?.cancelAll();
   alerts?.stopTimers();
+  usage?.dispose();
 }
 
 module.exports = { activate, deactivate };

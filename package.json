@@ -3,7 +3,7 @@
 	"displayName": "Claude Terminal",
 	"publisher": "cjnoname",
 	"description": "Run Claude Code CLI in the editor with one shortcut. Get sound, desktop and phone alerts when Claude finishes or waits for your input, from Claude Code hooks. Session list and usage stats included.",
-	"version": "12.0.4",
+	"version": "12.0.5",
 	"icon": "icon.png",
 	"license": "MIT",
 	"repository": {
@@ -635,6 +635,17 @@
 						"type": "string",
 						"default": "https://raw.githubusercontent.com/BerriAI/litellm/main/model_prices_and_context_window.json",
 						"markdownDescription": "Public price snapshot for the cost estimate (LiteLLM `model_prices_and_context_window.json` format). Only each vendor's official price for its own models is used; reseller, gateway and cloud prices are ignored. Downloaded at most once a day and cached; if it can't be reached, the last cached copy is used, then the built-in table. Leave empty to never download and use built-in prices only."
+					},
+					"claudeTerminal.usage.showLimits": {
+						"type": "boolean",
+						"default": true,
+						"markdownDescription": "Show the plan limits (5-hour and weekly windows, with reset times) of the Claude subscription tokens (`sk-ant-oat…`) found in `~/.claude/settings.json` (`env`) and `~/.claude/.credentials.json`. Each check is a 1-token Haiku request per token to `api.anthropic.com`, the only place Anthropic reports these limits; it counts toward your usage like any request. Tokens are never logged or sent anywhere else."
+					},
+					"claudeTerminal.usage.limitsRefreshMinutes": {
+						"type": "number",
+						"default": 15,
+						"minimum": 0,
+						"markdownDescription": "How often to re-check plan limits. `0` = only when you click the usage item."
 					}
 				}
 			}

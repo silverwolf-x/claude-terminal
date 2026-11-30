@@ -1,5 +1,9 @@
 # Changelog
 
+## 12.0.5
+- **Plan limits in the usage item.** For every Claude subscription token (`sk-ant-oat…`) in `~/.claude/settings.json` (`env`) or `~/.claude/.credentials.json`: the 5-hour and weekly windows (and any other window the plan has), each with a progress bar, the reset time and a countdown. The token in use is marked; its binding window is shown in the status bar (yellow from 90 %, red when the limit is reached). Checked every 15 minutes (`usage.limitsRefreshMinutes`, `0` = only on click) with a 1-token Haiku request per token; turn off with `usage.showLimits`.
+- **Redesigned usage tooltip:** one table with tokens *and cost* per kind (so it is obvious that cache reads are most of the bill), a total row, a per-model table only when more than one model was used, and a refresh link.
+
 ## 12.0.4
 - The usage tooltip no longer lists `<synthetic>` ("price unknown"): these are placeholder messages Claude Code writes for API errors such as a dropped connection, with zero tokens. Models with no tokens today are no longer listed.
 

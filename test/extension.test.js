@@ -27,7 +27,7 @@ const settings = {
   'notification.showDetails': true, 'notification.minDurationSeconds': 0, 'notification.quietHours': '', 'notification.showDndToggle': true,
   'sound.enabled': true, 'sound.volume': 50, 'sound.done.name': 'Glass', 'sound.attention.name': 'Ping', 'sound.repeatAttentionSeconds': 0,
   'terminal.command': 'claude', 'terminal.args': '', 'terminal.location': 'editor', 'terminal.openToSide': true, 'terminal.reuseExisting': true,
-  'sessions.recentHours': 24, 'usage.showInStatusBar': true, 'usage.showCost': true, 'usage.customPricing': {}, 'usage.pricingUrl': '',
+  'sessions.recentHours': 24, 'usage.showInStatusBar': true, 'usage.showCost': true, 'usage.customPricing': {}, 'usage.pricingUrl': '', 'usage.showLimits': false,
   'push.provider': 'none', 'push.delaySeconds': 1, 'push.onlyWhenAway': true, 'push.onDone': true, 'push.onAttention': true,
   'push.respectQuietHours': true, 'push.content': 'generic', 'push.ntfyServer': 'https://ntfy.sh',
 };

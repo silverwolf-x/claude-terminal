@@ -1,12 +1,29 @@
-// Status bar item with today's token usage (all sessions) and an API-price estimate.
+// Status bar item: today's token usage (all sessions) with a cost estimate, and the plan limits
+// (5-hour / weekly windows) of the Claude subscription tokens configured in ~/.claude.
 const vscode = require('vscode');
+const fs = require('fs');
+const path = require('path');
 const util = require('../util');
+const limits = require('../core/limits');
 const { UsageTracker, dayStart } = require('../usage');
 const { PriceBook } = require('../pricing');
 
+const REFRESH_COMMAND = 'claude-terminal.refreshUsage';
+/** A click can force a limit check, but not more often than this. */
+const MIN_FORCED_GAP_MS = 10 * 1000;
+const MAX_TOKENS = 8;
+const KINDS = [['input', 'Input'], ['output', 'Output'], ['cacheRead', 'Cache read'], ['cacheWrite', 'Cache write']];
+
+const money = (x) => `$${x.toFixed(2)}`;
+const pct = (u) => `${Math.round(u * 100)}%`;
+/** Escape text placed inside a markdown table cell. */
+const cell = (s) => String(s).replace(/([\\|*_`[\]<>])/g, '\\$1');
+/** `five_hour` / `seven_day_opus` (representative claim) → window id `5h` / `7d_opus`. */
+const claimToWindow = (c) => String(c || '').replace(/^five_hour/, '5h').replace(/^seven_day/, '7d');
+
 class UsageStatus {
   /**
-   * @param {string} projectsDir
+   * @param {string} projectsDir ~/.claude/projects
    * @param {(key: string) => any} cfg
    * @param {vscode.LogOutputChannel} log
    * @param {string} priceCacheFile where the downloaded price table is cached
@@ -14,15 +31,23 @@ class UsageStatus {
   constructor(projectsDir, cfg, log, priceCacheFile) {
     this.cfg = cfg;
     this.log = log;
+    this.claudeDir = path.dirname(projectsDir);
     this.tracker = new UsageTracker(projectsDir);
     this.prices = new PriceBook(priceCacheFile);
     this.item = vscode.window.createStatusBarItem('claudeTerminal.usage', vscode.StatusBarAlignment.Right, 998);
     this.item.name = 'Claude Usage';
-    this.item.command = 'claude-terminal.refreshUsage';
+    this.item.command = REFRESH_COMMAND;
     this.dirty = true;
     this.day = 0;
     this.busy = false;
     this.rerun = false;
+    this.totals = null;
+    /** @type {{name: string, active: boolean, ok: boolean, windows?: object[], representative?: string, error?: string, checkedAt: number}[]} */
+    this.limits = [];
+    this.limitsAt = 0;
+    this.limitsBusy = false;
+    this.limitsTimer = null;
+    this.limitsEvery = 0;
   }
 
   markDirty() {
@@ -30,6 +55,7 @@ class UsageStatus {
   }
 
   async update(force = false) {
+    this.syncLimitsTimer();
     if (!this.cfg('usage.showInStatusBar')) { this.item.hide(); return; }
     const today = dayStart();
     if (today !== this.day) force = true; // rolled over midnight
@@ -38,6 +64,7 @@ class UsageStatus {
     this.busy = true;
     this.dirty = false;
     this.refreshPrices();
+    if (!this.limitsAt) this.refreshLimits();
     try {
       const t = await this.tracker.compute(new Date(), this.cfg('usage.customPricing') || {}, this.priceTable());
       this.day = today;
@@ -50,6 +77,8 @@ class UsageStatus {
       if (this.rerun) { this.rerun = false; this.dirty = true; this.update(true); }
     }
   }
+
+  // ── prices ──
 
   /** The live snapshot table, unless the user turned live prices off (empty pricingUrl). */
   priceTable() {
@@ -66,34 +95,134 @@ class UsageStatus {
     });
   }
 
-  priceSourceText() {
-    if (this.priceTable()) {
-      const d = new Date(this.prices.fetchedAt);
-      return `public API list prices (snapshot ${d.toLocaleDateString()} ${d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })})`;
+  // ── plan limits ──
+
+  /** (Re)arm the periodic limit check when the settings changed. */
+  syncLimitsTimer() {
+    const mins = this.cfg('usage.showLimits') ? Math.max(0, Number(this.cfg('usage.limitsRefreshMinutes')) || 0) : 0;
+    if (mins === this.limitsEvery) return;
+    clearInterval(this.limitsTimer);
+    this.limitsTimer = null;
+    this.limitsEvery = mins;
+    if (mins > 0) {
+      this.limitsTimer = setInterval(() => this.refreshLimits(), Math.max(1, mins) * 60 * 1000);
+      this.limitsTimer.unref?.();
     }
-    return 'built-in public API list prices (live snapshot unavailable)';
+    if (!this.cfg('usage.showLimits') && this.limits.length) { this.limits = []; if (this.totals) this.render(this.totals); }
   }
 
+  async readTokens() {
+    const read = async (f) => { try { return JSON.parse(await fs.promises.readFile(path.join(this.claudeDir, f), 'utf-8')); } catch { return null; } };
+    return limits.findTokens({ settings: await read('settings.json'), credentials: await read('.credentials.json'), env: process.env });
+  }
+
+  /** Check every configured subscription token (in parallel). `force`: an explicit click. */
+  async refreshLimits(force = false) {
+    if (!this.cfg('usage.showLimits') || this.limitsBusy) return;
+    if (force && Date.now() - this.limitsAt < MIN_FORCED_GAP_MS) return;
+    this.limitsBusy = true;
+    try {
+      const tokens = (await this.readTokens()).slice(0, MAX_TOKENS);
+      this.limits = await Promise.all(tokens.map(async (t) => ({ name: t.name, active: !!t.active, ...(await limits.probeLimits(t.token)) })));
+      for (const r of this.limits) if (!r.ok) this.log.warn(`Plan limits for ${r.name}: ${r.error}`);
+    } catch (e) {
+      this.log.warn(`Plan limits check failed: ${e.message}`);
+    } finally {
+      this.limitsAt = Date.now();
+      this.limitsBusy = false;
+    }
+    if (this.totals) this.render(this.totals);
+  }
+
+  /** The window that currently limits the in-use token (Anthropic's "representative claim"). */
+  bindingWindow() {
+    const r = this.limits.find((x) => x.active && x.ok);
+    if (!r) return null;
+    return r.windows.find((w) => w.id === claimToWindow(r.representative)) || r.windows[0];
+  }
+
+  // ── rendering ──
+
   render(t) {
+    this.totals = t;
     const fmt = util.formatTokens;
     const tokens = t.input + t.output + t.cacheRead + t.cacheWrite;
     const showCost = this.cfg('usage.showCost') && t.cost > 0;
-    this.item.text = `$(pulse) ${fmt(tokens)}${showCost ? ` · ~$${t.cost.toFixed(2)}` : ''}`;
-    const md = new vscode.MarkdownString();
-    md.appendMarkdown('**Claude usage today** (all sessions)\n\n');
-    md.appendMarkdown(`| | tokens |\n|---|---:|\n| Input | ${fmt(t.input)} |\n| Output | ${fmt(t.output)} |\n| Cache read | ${fmt(t.cacheRead)} |\n| Cache write | ${fmt(t.cacheWrite)} |\n\n`);
-    for (const [m, v] of Object.entries(t.byModel).filter(([, x]) => x.tokens > 0).sort((a, b) => b[1].tokens - a[1].tokens)) {
-      md.appendMarkdown('- ');
-      md.appendText(m);
-      md.appendMarkdown(`: ${fmt(v.tokens)}${v.priced ? ` · ~$${v.cost.toFixed(2)}` : ' · price unknown'}\n`);
-    }
-    const unpriced = t.unpricedTokens ? `; ${fmt(t.unpricedTokens)} tokens from unknown models not priced (see claudeTerminal.usage.customPricing)` : '';
-    md.appendMarkdown(`\n_Estimate at ${this.priceSourceText()}${unpriced}. Subscriptions and cloud providers bill differently._`);
+    const w = this.bindingWindow();
+
+    this.item.text = `$(pulse) ${fmt(tokens)}${showCost ? ` · ${money(t.cost)}` : ''}${w ? ` · ${w.id} ${pct(w.utilization)}` : ''}`;
+    this.item.backgroundColor = w && (w.status === 'rejected' || w.utilization >= 0.98)
+      ? new vscode.ThemeColor('statusBarItem.errorBackground')
+      : w && (w.status === 'allowed_warning' || w.utilization >= 0.9) ? new vscode.ThemeColor('statusBarItem.warningBackground') : undefined;
+
+    const md = new vscode.MarkdownString('', true);
+    md.isTrusted = { enabledCommands: [REFRESH_COMMAND] };
+    this.renderUsage(md, t, tokens, showCost);
+    if (this.cfg('usage.showLimits')) this.renderLimits(md);
+    this.renderFooter(md, t, showCost);
     this.item.tooltip = md;
     this.item.show();
   }
 
+  renderUsage(md, t, tokens, showCost) {
+    const fmt = util.formatTokens;
+    md.appendMarkdown('$(pulse) **Today** · all sessions\n\n');
+    const rows = KINDS.map(([k, label]) => `| ${label} | ${fmt(t[k])} |${showCost ? ` ${money(t.costBy[k])} |` : ''}`);
+    md.appendMarkdown([
+      `| | Tokens |${showCost ? ' Cost |' : ''}`,
+      `|:--|--:|${showCost ? '--:|' : ''}`,
+      ...rows,
+      `| **Total** | **${fmt(tokens)}** |${showCost ? ` **${money(t.cost)}** |` : ''}`,
+    ].join('\n') + '\n\n');
+
+    const models = Object.entries(t.byModel).filter(([, v]) => v.tokens > 0).sort((a, b) => b[1].tokens - a[1].tokens);
+    if (models.length === 1) {
+      md.appendMarkdown(`All on \`${models[0][0].replace(/`/g, '')}\`\n\n`);
+    } else if (models.length > 1) {
+      md.appendMarkdown([
+        `| Model | Tokens |${showCost ? ' Cost |' : ''}`,
+        `|:--|--:|${showCost ? '--:|' : ''}`,
+        ...models.map(([m, v]) => `| ${cell(m)} | ${fmt(v.tokens)} |${showCost ? ` ${v.priced ? money(v.cost) : '—'} |` : ''}`),
+      ].join('\n') + '\n\n');
+    }
+  }
+
+  renderLimits(md) {
+    md.appendMarkdown('---\n\n$(dashboard) **Plan limits**\n\n');
+    if (!this.limitsAt) { md.appendMarkdown('$(sync~spin) Checking…\n\n'); return; }
+    if (!this.limits.length) {
+      md.appendMarkdown('_No Claude subscription token (`sk-ant-oat…`) found in `~/.claude/settings.json` or `~/.claude/.credentials.json`._\n\n');
+      return;
+    }
+    const now = Date.now();
+    for (const r of this.limits) {
+      md.appendMarkdown(`\`${r.name.replace(/`/g, '')}\`${r.active ? ' · **in use**' : ''}  \n`);
+      if (!r.ok) { md.appendMarkdown(`$(error) ${cell(r.error)}\n\n`); continue; }
+      const width = Math.max(...r.windows.map((x) => x.id.length));
+      const lines = r.windows.map((x) => {
+        const flag = x.status === 'rejected' ? ' $(error) limit reached' : x.status === 'allowed_warning' ? ' $(warning) almost used up' : '';
+        const reset = x.resetAt ? ` resets ${limits.formatAt(x.resetAt, now)} (${limits.formatIn(x.resetAt, now)})` : '';
+        return `\`${x.id.padEnd(width)} ${limits.bar(x.utilization)} ${pct(x.utilization).padStart(4)}\`${reset}${flag}`;
+      });
+      md.appendMarkdown(lines.join('  \n') + '\n\n');
+    }
+  }
+
+  renderFooter(md, t, showCost) {
+    const fmt = util.formatTokens;
+    const at = (ms) => new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    const notes = [];
+    if (showCost) {
+      const src = this.priceTable() ? `official API list prices, price list ${new Date(this.prices.fetchedAt).toLocaleDateString()} ${at(this.prices.fetchedAt)}` : 'built-in API list prices';
+      notes.push(`Cost at ${src}; subscriptions bill differently.`);
+      if (t.unpricedTokens) notes.push(`${fmt(t.unpricedTokens)} tokens from models without an official price are not priced.`);
+    }
+    if (this.cfg('usage.showLimits') && this.limitsAt) notes.push(`Limits checked ${at(this.limitsAt)}.`);
+    md.appendMarkdown(`---\n\n${notes.length ? `_${notes.join(' ')}_ ` : ''}[$(refresh) Refresh](command:${REFRESH_COMMAND})`);
+  }
+
   dispose() {
+    clearInterval(this.limitsTimer);
     this.item.dispose();
   }
 }

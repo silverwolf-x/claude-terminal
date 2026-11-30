@@ -39,7 +39,11 @@ function resolvePrice(model, custom, table) {
 }
 
 function emptyTotals() {
-  return { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0, unpricedTokens: 0, byModel: {} };
+  return {
+    input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0, unpricedTokens: 0, byModel: {},
+    /** cost split by token kind (priced tokens only) */
+    costBy: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+  };
 }
 
 function modelKey(model) {
@@ -60,7 +64,14 @@ function addUsage(t, model, u, custom, table) {
   const p = base && prices.ratesFor(base, input + cacheRead + cacheWrite);
   let cost = null;
   if (p) {
-    cost = (input * p.input + output * p.output + cacheRead * p.cacheRead + write5m * p.cacheWrite5m + write1h * p.cacheWrite1h) / 1e6;
+    const part = {
+      input: input * p.input / 1e6,
+      output: output * p.output / 1e6,
+      cacheRead: cacheRead * p.cacheRead / 1e6,
+      cacheWrite: (write5m * p.cacheWrite5m + write1h * p.cacheWrite1h) / 1e6,
+    };
+    cost = part.input + part.output + part.cacheRead + part.cacheWrite;
+    for (const k of Object.keys(part)) t.costBy[k] += part[k];
     t.cost += cost;
   } else {
     t.unpricedTokens += tokens;

@@ -572,4 +572,101 @@ test('events watcher: stop/start while starting leaves exactly one watcher', asy
   await settle();
 });
 
+// ── plan limits ──
+const limits = require('../src/core/limits');
+const OAT = (n) => `sk-ant-oat01-${String(n).repeat(20)}`;
+// The header set a real check returned (values from an actual response).
+const REAL_HEADERS = {
+  'anthropic-organization-id': '67d258c9-0000',
+  'anthropic-ratelimit-unified-5h-reset': '1796032800',
+  'anthropic-ratelimit-unified-5h-status': 'allowed',
+  'anthropic-ratelimit-unified-5h-utilization': '0.86',
+  'anthropic-ratelimit-unified-7d-reset': '1796418000',
+  'anthropic-ratelimit-unified-7d-status': 'allowed',
+  'anthropic-ratelimit-unified-7d-utilization': '0.31',
+  'anthropic-ratelimit-unified-fallback': 'available',
+  'anthropic-ratelimit-unified-fallback-percentage': '0.5',
+  'anthropic-ratelimit-unified-overage-disabled-reason': 'org_level_disabled',
+  'anthropic-ratelimit-unified-overage-status': 'rejected',
+  'anthropic-ratelimit-unified-representative-claim': 'five_hour',
+  'anthropic-ratelimit-unified-reset': '1796032800',
+  'anthropic-ratelimit-unified-status': 'allowed',
+};
+
+test('plan limits: subscription tokens from settings env, environment and login, in-use first, no duplicates', () => {
+  const found = limits.findTokens({
+    settings: { env: { CLAUDE_CODE_OAUTH_TOKEN1: OAT(1), CLAUDE_CODE_OAUTH_TOKEN: OAT(0), SAME: OAT(0), ANTHROPIC_API_KEY: 'sk-ant-api03-x', OTHER: 42 } },
+    credentials: { claudeAiOauth: { accessToken: OAT(2) } },
+    env: { CLAUDE_CODE_OAUTH_TOKEN: OAT(3) },
+  });
+  assert.deepStrictEqual(found.map((t) => [t.name, t.source, !!t.active]), [
+    ['CLAUDE_CODE_OAUTH_TOKEN', 'settings.json', true],
+    ['CLAUDE_CODE_OAUTH_TOKEN', 'environment', false],
+    ['claude /login', '.credentials.json', false],
+    ['CLAUDE_CODE_OAUTH_TOKEN1', 'settings.json', false],
+  ]);
+  assert.strictEqual(limits.findTokens({ credentials: { claudeAiOauth: { accessToken: OAT(2) } } })[0].active, true);
+  assert.deepStrictEqual(limits.findTokens({ settings: { env: 'nope' } }), []);
+});
+
+test('plan limits: unified rate-limit headers → windows, in 5h / weekly order', () => {
+  const l = limits.parseLimitHeaders(REAL_HEADERS);
+  assert.deepStrictEqual(l.windows.map((w) => [w.id, w.label, w.utilization, w.resetAt, w.status]), [
+    ['5h', '5-hour', 0.86, 1796032800000, 'allowed'],
+    ['7d', 'Weekly', 0.31, 1796418000000, 'allowed'],
+  ]);
+  assert.strictEqual(l.representative, 'five_hour');
+  const opus = limits.parseLimitHeaders({ ...REAL_HEADERS, 'anthropic-ratelimit-unified-7d_opus-utilization': '0.95', 'anthropic-ratelimit-unified-7d_opus-status': 'allowed_warning' });
+  assert.deepStrictEqual(opus.windows.map((w) => w.id), ['5h', '7d', '7d_opus'], 'new windows appear without code changes');
+  assert.strictEqual(limits.parseLimitHeaders({ 'content-type': 'application/json' }), null);
+});
+
+test('plan limits: probe = smallest request; retries a retired model; reports errors without the token', async () => {
+  const calls = [];
+  const res = (status, headers, body = '{}') => ({ status, headers: new Map(Object.entries(headers)), text: async () => body });
+  const ok = await limits.probeLimits(OAT(0), { fetchImpl: async (url, init) => { calls.push([url, JSON.parse(init.body), init.headers]); return res(200, REAL_HEADERS); } });
+  assert.ok(ok.ok);
+  assert.strictEqual(ok.windows[0].utilization, 0.86);
+  assert.strictEqual(calls[0][0], 'https://api.anthropic.com/v1/messages');
+  assert.strictEqual(calls[0][1].max_tokens, 1);
+  assert.strictEqual(calls[0][2].authorization, `Bearer ${OAT(0)}`);
+
+  const models = [];
+  const retired = await limits.probeLimits(OAT(0), { fetchImpl: async (u, init) => {
+    models.push(JSON.parse(init.body).model);
+    return models.length === 1 ? res(404, {}, '{"error":{"message":"model not found"}}') : res(200, REAL_HEADERS);
+  } });
+  assert.ok(retired.ok);
+  assert.deepStrictEqual(models, limits.PROBE_MODELS);
+
+  const bad = await limits.probeLimits(OAT(0), { fetchImpl: async () => res(401, {}, '{"error":{"message":"Invalid bearer token"}}') });
+  assert.deepStrictEqual([bad.ok, bad.error], [false, 'token invalid or expired: Invalid bearer token']);
+  assert.ok(!bad.error.includes('sk-ant'));
+  const limited = await limits.probeLimits(OAT(0), { fetchImpl: async () => res(429, { ...REAL_HEADERS, 'anthropic-ratelimit-unified-5h-status': 'rejected', 'anthropic-ratelimit-unified-5h-utilization': '1' }) });
+  assert.deepStrictEqual([limited.ok, limited.windows[0].status], [true, 'rejected'], 'a 429 still carries the limits');
+  const down = await limits.probeLimits(OAT(0), { timeoutMs: 20, fetchImpl: (u, init) => new Promise((_, reject) => init.signal.addEventListener('abort', () => reject(Object.assign(new Error('aborted'), { name: 'AbortError' })))) });
+  assert.deepStrictEqual([down.ok, down.error], [false, 'timed out']);
+});
+
+test('plan limits: bars and countdowns', () => {
+  assert.strictEqual(limits.bar(0.86), '█'.repeat(17) + '░'.repeat(3));
+  assert.strictEqual(limits.bar(0), '░'.repeat(20));
+  assert.strictEqual(limits.bar(1.4, 10), '█'.repeat(10));
+  const now = Date.UTC(2026, 10, 30, 9, 8);
+  assert.strictEqual(limits.formatIn(now + 52 * 60e3, now), 'in 52m');
+  assert.strictEqual(limits.formatIn(now + 3 * 3600e3, now), 'in 3h');
+  assert.strictEqual(limits.formatIn(now + (4 * 24 + 11) * 3600e3 + 5 * 60e3, now), 'in 4d 11h');
+  assert.strictEqual(limits.formatIn(now - 1000, now), 'now');
+});
+
+test('usage cost is split by token kind and adds up', () => {
+  const u = { input_tokens: 1000, output_tokens: 2000, cache_read_input_tokens: 1e6, cache_creation_input_tokens: 3000, cache_creation: { ephemeral_1h_input_tokens: 1000 } };
+  const t = usage.usageFromText(usageLine('a', '2026-01-01T01:00:00Z', 'claude-sonnet-4-5', u), 0);
+  close(t.costBy.input, 1000 * 3 / 1e6);
+  close(t.costBy.output, 2000 * 15 / 1e6);
+  close(t.costBy.cacheRead, 1e6 * 0.3 / 1e6);
+  close(t.costBy.cacheWrite, (2000 * 3.75 + 1000 * 6) / 1e6);
+  close(t.costBy.input + t.costBy.output + t.costBy.cacheRead + t.costBy.cacheWrite, t.cost);
+});
+
 test.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
