@@ -442,20 +442,39 @@ const SNAPSHOT = {
   'claude-opus-5': { litellm_provider: 'anthropic', input_cost_per_token: 5e-6, output_cost_per_token: 2.5e-5 },
   'us.anthropic.claude-opus-5-5-v1:0': { litellm_provider: 'bedrock_converse', input_cost_per_token: 4.4e-6, output_cost_per_token: 2.2e-5 },
   'claude-sonnet-4-5': { litellm_provider: 'anthropic', input_cost_per_token: 3e-6, output_cost_per_token: 1.5e-5, input_cost_per_token_above_200k_tokens: 6e-6, output_cost_per_token_above_200k_tokens: 2.25e-5 },
-  'gpt-5': { litellm_provider: 'openai', input_cost_per_token: 1e-6, output_cost_per_token: 1e-5 },
+  'gpt-5': { litellm_provider: 'openai', mode: 'chat', input_cost_per_token: 1e-6, output_cost_per_token: 1e-5, cache_read_input_token_cost: 1e-7 },
+  'text-embedding-3-large': { litellm_provider: 'openai', mode: 'embedding', input_cost_per_token: 1.3e-7, output_cost_per_token: 0 },
+  'deepseek-v4-pro': { litellm_provider: 'deepseek', mode: 'chat', input_cost_per_token: 1.32e-6, output_cost_per_token: 3.96e-6 },
+  'deepseek/deepseek-v4-pro': { litellm_provider: 'deepseek', mode: 'chat', input_cost_per_token: 0, output_cost_per_token: 0 },
+  'gemini/gemini-3-pro': { litellm_provider: 'gemini', mode: 'chat', input_cost_per_token: 2e-6, output_cost_per_token: 1.2e-5 },
+  'dashscope/qwen-max': { litellm_provider: 'dashscope', mode: 'chat', input_cost_per_token: 1.6e-6, output_cost_per_token: 6.4e-6 },
+  // resellers, gateways and clouds — never official, even for a vendor's own reseller listings
+  'dashscope/deepseek-v4-flash': { litellm_provider: 'dashscope', mode: 'chat', input_cost_per_token: 9e-6, output_cost_per_token: 9e-6 },
+  'mistral/glm-5-2': { litellm_provider: 'mistral', mode: 'chat', input_cost_per_token: 9e-6, output_cost_per_token: 9e-6 },
+  'novita/zai-org/glm-5.3': { litellm_provider: 'novita', mode: 'chat', input_cost_per_token: 9e-6, output_cost_per_token: 9e-6 },
+  'openrouter/anthropic/claude-haiku-9': { litellm_provider: 'openrouter', mode: 'chat', input_cost_per_token: 9e-6, output_cost_per_token: 9e-6 },
+  'azure/gpt-6': { litellm_provider: 'azure', mode: 'chat', input_cost_per_token: 9e-6, output_cost_per_token: 9e-6 },
   'claude-broken': { litellm_provider: 'anthropic' },
 };
 const close = (a, b) => assert.ok(Math.abs(a - b) < 1e-9, `${a} ≈ ${b}`);
 
-test('price snapshot: Claude models only, per MTok, direct API wins over cloud listings', () => {
+test('price snapshot: only official vendor prices for the vendor\'s own models, per MTok', () => {
   const t = pricing.tableFromSnapshot(SNAPSHOT);
-  assert.deepStrictEqual(Object.keys(t).sort(), ['claude-opus-5', 'claude-opus-5-5', 'claude-sonnet-4-5']);
-  close(t['claude-opus-5-5'].input, 4);
+  assert.deepStrictEqual(Object.keys(t).sort(), ['claude-opus-5', 'claude-opus-5-5', 'claude-sonnet-4-5', 'deepseek-v4-pro', 'gemini-3-pro', 'gpt-5', 'qwen-max']);
+  close(t['claude-opus-5-5'].input, 4); // not Bedrock's 4.4
   close(t['claude-opus-5-5'].output, 20);
-  close(t['claude-opus-5-5'].cacheRead, 0.2, 'taken from the snapshot, not derived');
+  close(t['claude-opus-5-5'].cacheRead, 0.2); // taken from the snapshot, not derived
   close(t['claude-opus-5-5'].cacheWrite1h, 8);
-  close(t['claude-opus-5'].cacheWrite5m, 6.25, 'missing cache prices fall back to the standard multipliers');
+  close(t['claude-opus-5'].cacheWrite5m, 6.25); // Claude without cache prices: Anthropic's multipliers
+  close(t['claude-opus-5'].cacheRead, 0.5);
   close(t['claude-sonnet-4-5'].long.input, 6);
+  close(t['deepseek-v4-pro'].input, 1.32); // the plain key wins over a stale `deepseek/…` duplicate
+  close(t['gpt-5'].cacheRead, 0.1); // vendor's own cache price
+  close(t['gpt-5'].cacheWrite5m, 1); // no published cache-write price → plain input, no Anthropic multiplier
+  close(t['gemini-3-pro'].cacheRead, 2); // no published discount → plain input
+  assert.strictEqual(pricing.lookup(t, 'deepseek-v4-flash'), null, 'only resold elsewhere → not priced');
+  assert.strictEqual(pricing.lookup(t, 'glm-5.3'), null);
+  close(usage.resolvePrice('openrouter/deepseek/deepseek-v4-pro', {}, t).input, 1.32); // gateway id → maker's price
 });
 
 test('price lookup: normalised ids, dated snapshots, no fall-through to a different model', () => {

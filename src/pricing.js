@@ -1,6 +1,8 @@
 // Live model prices from a public pricing snapshot (LiteLLM's model_prices_and_context_window.json,
-// the same source ccusage uses). Anthropic publishes no pricing API, so this community-maintained
-// file — which links every entry back to the official pricing page — is the closest thing.
+// the same source ccusage uses). Model vendors publish no pricing API, so this community-maintained
+// file — which links entries back to the vendors' pricing pages — is the closest thing.
+// Only each vendor's own (official) price list is used: resellers, gateways and cloud re-listings
+// (Bedrock, Azure, OpenRouter, …) are ignored, so a model always gets its maker's list price.
 // The reduced table is cached on disk and refreshed at most once per REFRESH_MS; when the network
 // is unavailable the cached copy (or, before the first download, the built-in table) is used.
 const fs = require('fs');
@@ -29,38 +31,66 @@ function normalizeModel(model) {
 const perM = (v) => (Number.isFinite(v) && v >= 0 ? v * 1e6 : undefined);
 
 /**
- * Reduce a LiteLLM snapshot to Claude models, USD per million tokens.
- * Direct-API entries (provider "anthropic") win over cloud re-listings of the same model.
+ * Official price sources: the LiteLLM provider that is the vendor's own API, and the model families
+ * that vendor makes. Vendors also resell other makers' models (DashScope lists DeepSeek, Mistral
+ * lists GLM, Perplexity lists GPT…) — those listings are not official prices and are skipped.
+ */
+const OFFICIAL = {
+  anthropic: /^claude-/,
+  openai: /^(gpt-|chatgpt-|o\d|codex-|computer-use-)/,
+  gemini: /^(gemini-|gemma-)/,
+  deepseek: /^deepseek-/,
+  mistral: /^(mistral-|codestral-|devstral-|ministral-|magistral-|pixtral-|voxtral-|mixtral-|open-mistral|open-mixtral)/,
+  xai: /^grok-/,
+  moonshot: /^(kimi-|moonshot-)/,
+  zai: /^glm-/,
+  minimax: /^minimax-/,
+  dashscope: /^(qwen|qwq|qvq)/,
+  cohere_chat: /^(command-|c4ai-aya|aya-)/,
+  ai21: /^jamba-/,
+  meta: /^muse-/,
+  perplexity: /^sonar/,
+  volcengine: /^doubao-/,
+};
+const TEXT_MODES = new Set(['chat', 'responses', 'completion']);
+
+/** Is this snapshot entry the vendor's own price for one of its own text models? */
+function isOfficial(key, v) {
+  const family = OFFICIAL[v.litellm_provider];
+  return !!family && (!v.mode || TEXT_MODES.has(v.mode)) && family.test(normalizeModel(key));
+}
+
+/**
+ * Reduce a LiteLLM snapshot to official vendor prices, USD per million tokens.
+ * Missing cache prices follow the vendor's own rules: Anthropic's documented multipliers
+ * (write 1.25× / 1h 2×, read 0.1×) for Claude; plain input price for others (no unpublished discount).
  * @returns {Record<string, {input:number, output:number, cacheWrite5m:number, cacheWrite1h:number, cacheRead:number, long?: object}>}
  */
 function tableFromSnapshot(json) {
   const table = {};
-  const direct = new Set();
+  const canonical = new Set(); // ids taken from an unprefixed key, which win over `provider/model` duplicates
   for (const [key, v] of Object.entries(json || {})) {
-    if (!v || typeof v !== 'object' || !/claude/i.test(key)) continue;
+    if (!v || typeof v !== 'object' || !isOfficial(key, v)) continue;
     const input = perM(v.input_cost_per_token);
     const output = perM(v.output_cost_per_token);
     if (input === undefined || output === undefined) continue;
     const id = normalizeModel(key);
-    const isDirect = v.litellm_provider === 'anthropic';
-    if (table[id] && (direct.has(id) || !isDirect)) continue;
-    if (isDirect) direct.add(id);
-    const p = {
-      input, output,
-      cacheWrite5m: perM(v.cache_creation_input_token_cost) ?? input * 1.25,
-      cacheWrite1h: perM(v.cache_creation_input_token_cost_above_1hr) ?? input * 2,
-      cacheRead: perM(v.cache_read_input_token_cost) ?? input * 0.1,
-    };
-    const li = perM(v.input_cost_per_token_above_200k_tokens);
-    if (li !== undefined) {
-      const lo = perM(v.output_cost_per_token_above_200k_tokens) ?? output;
-      p.long = {
-        input: li, output: lo,
-        cacheWrite5m: perM(v.cache_creation_input_token_cost_above_200k_tokens) ?? li * 1.25,
-        cacheWrite1h: perM(v.cache_creation_input_token_cost_above_1hr_above_200k_tokens) ?? li * 2,
-        cacheRead: perM(v.cache_read_input_token_cost_above_200k_tokens) ?? li * 0.1,
+    const plain = !key.includes('/');
+    if (table[id] && (canonical.has(id) || !plain)) continue;
+    if (plain) canonical.add(id);
+    const claude = v.litellm_provider === 'anthropic';
+    const rates = (inp, out, sfx) => {
+      const write5m = perM(v[`cache_creation_input_token_cost${sfx}`]) ?? (claude ? inp * 1.25 : inp);
+      return {
+        input: inp, output: out,
+        cacheWrite5m: write5m,
+        cacheWrite1h: perM(v[`cache_creation_input_token_cost_above_1hr${sfx}`]) ?? (claude ? inp * 2 : write5m),
+        cacheRead: perM(v[`cache_read_input_token_cost${sfx}`]) ?? (claude ? inp * 0.1 : inp),
       };
-    }
+    };
+    const p = rates(input, output, '');
+    const li = perM(v.input_cost_per_token_above_200k_tokens);
+    if (li !== undefined) p.long = rates(li, perM(v.output_cost_per_token_above_200k_tokens) ?? output, '_above_200k_tokens');
     table[id] = p;
   }
   return table;
@@ -155,7 +185,7 @@ class PriceBook {
     this.inflight = (async () => {
       try {
         const table = tableFromSnapshot(JSON.parse(await this.download(url)));
-        if (!Object.keys(table).length) throw new Error('no Claude models in snapshot');
+        if (!Object.keys(table).length) throw new Error('no official model prices in snapshot');
         this.table = table;
         this.fetchedAt = this.now();
         this.source = url;

@@ -61,7 +61,7 @@ class UsageStatus {
     const url = String(this.cfg('usage.pricingUrl') || '').trim();
     if (!url || !this.cfg('usage.showCost')) return;
     this.prices.refresh(url).then((changed) => {
-      if (changed) { this.log.info(`Prices updated: ${Object.keys(this.prices.table).length} Claude models`); this.dirty = true; this.update(true); }
+      if (changed) { this.log.info(`Prices updated: ${Object.keys(this.prices.table).length} models (official vendor prices)`); this.dirty = true; this.update(true); }
       else if (this.prices.lastError) this.log.warn(`Price snapshot download failed (${this.prices.lastError}); using ${this.prices.table ? 'cached' : 'built-in'} prices`);
     });
   }

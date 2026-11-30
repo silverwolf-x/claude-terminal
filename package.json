@@ -651,7 +651,7 @@
 					"claudeTerminal.usage.pricingUrl": {
 						"type": "string",
 						"default": "https://raw.githubusercontent.com/BerriAI/litellm/main/model_prices_and_context_window.json",
-						"markdownDescription": "Public price snapshot for the cost estimate (LiteLLM `model_prices_and_context_window.json` format). Downloaded at most once a day and cached; if it can't be reached, the last cached copy is used, then the built-in table. Leave empty to never download and use built-in prices only."
+						"markdownDescription": "Public price snapshot for the cost estimate (LiteLLM `model_prices_and_context_window.json` format). Only each vendor's official price for its own models is used; reseller, gateway and cloud prices are ignored. Downloaded at most once a day and cached; if it can't be reached, the last cached copy is used, then the built-in table. Leave empty to never download and use built-in prices only."
 					}
 				}
 			}
