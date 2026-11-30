@@ -723,6 +723,7 @@ test('keep awake: only live, running sessions count', () => {
     { id: 'run', status: 'running', updatedAt: now - min },
     { id: 'done', status: 'done', updatedAt: now },
     { id: 'attn', status: 'attention', updatedAt: now },
+    { id: 'approved', status: 'attention', updatedAt: now, turn: { turnOpen: true } }, // permission approved, still working
     { id: 'closed', status: 'running', updatedAt: now, terminalId: 'gone' },
     { id: 'mine', status: 'running', updatedAt: now, terminalId: 'alive' },
     { id: 'stale', status: 'running', updatedAt: now - 31 * min },
@@ -731,7 +732,7 @@ test('keep awake: only live, running sessions count', () => {
   const ids = keepAwake.workingSessions(list, {
     now, terminalAlive: (t) => t === 'alive', mtimeOf: (f) => (f === 'recent.jsonl' ? now - 2 * min : 0),
   });
-  assert.deepStrictEqual(ids, ['run', 'mine', 'busy']);
+  assert.deepStrictEqual(ids, ['run', 'approved', 'mine', 'busy']);
 });
 
 test('keep awake: one helper while wanted, released after a delay, gives up when unavailable', () => {

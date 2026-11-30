@@ -36,14 +36,14 @@ function inhibitorCommand(platform, pid) {
 
 /**
  * Sessions that are working right now.
- * @param {Iterable<{id: string, status: string, updatedAt: number, terminalId?: string, file?: string}>} sessions
+ * @param {Iterable<{id: string, status: string, updatedAt: number, terminalId?: string, file?: string, turn?: {turnOpen?: boolean}}>} sessions
  * @param {{now: number, terminalAlive: (tid: string) => boolean, mtimeOf: (file: string) => number, staleMs?: number}} o
  * @returns {string[]} ids
  */
 function workingSessions(sessions, { now, terminalAlive, mtimeOf, staleMs = STALE_MS }) {
   const ids = [];
   for (const s of sessions) {
-    if (s.status !== 'running') continue;
+    if (s.status !== 'running' && !s.turn?.turnOpen) continue; // open turn: e.g. a permission was approved
     if (s.terminalId && !terminalAlive(s.terminalId)) continue; // its terminal was closed mid-turn
     const last = Math.max(s.updatedAt || 0, s.file ? mtimeOf(s.file) || 0 : 0);
     if (now - last > staleMs) continue; // crashed or killed without a Stop hook
