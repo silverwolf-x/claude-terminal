@@ -29,7 +29,7 @@ Claude 跑长任务时用户经常离开电脑，系统到了空闲时间就自�
 ## Consequences
 
 - **收益**：离开电脑时长任务不会因为自动睡眠而中断；结束一分钟后自动恢复正常的电源策略。
-- **代价与已知上限**：依赖 hooks 提供的状态，没装 hooks 时这个功能不起作用。多个 VS Code 窗口可能各起一个子进程，由操作系统合并，没有副作用。Windows 每次加锁要启动一次 PowerShell 并编译一小段 C#，大约 1 秒，开销只在回合开始时发生。CI 只在 macOS 和 Linux 上跑，Windows 分支只验证了命令内容，实际效果要靠用户在 Windows 上用 `powercfg /requests` 或输出日志确认。Linux 桌面环境如果不认 logind 的 idle 抑制，这个功能可能无效。
+- **代价与已知上限**：依赖 hooks 提供的状态，没装 hooks 时这个功能不起作用。多个 VS Code 窗口可能各起一个子进程，由操作系统合并，没有副作用。Windows 每次加锁要启动一次 PowerShell 并编译一小段 C#，大约 1 秒，开销只在回合开始时发生。CI 只在 Linux 上跑，Windows 分支只验证了命令内容，实际效果要靠用户在 Windows 上用 `powercfg /requests` 或输出日志确认。Linux 桌面环境如果不认 logind 的 idle 抑制，这个功能可能无效。
 
 ## Verification
 

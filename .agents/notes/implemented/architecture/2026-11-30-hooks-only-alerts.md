@@ -60,6 +60,6 @@ Status: implemented
 ## Verification
 
 - `test/core.test.js`：`reduce` 的事件序列测试（完成、后台回合 hold、提问与回答、idle 忽略），transcript 开头解析，hooks 的 matcher 与 2.x 判为 outdated。
-- `test/extension.test.js`：在 GitHub Actions 的 macOS job 上，用真实 hook 命令驱动完整流程：安装、绑定、完成提醒、看着会话时不提醒、授权与提问、推送、后台回合延迟补报、嵌套 `claude -p`、重启后重新绑定、跨窗口、空窗口、会话列表、卸载。
+- `test/extension.test.js`：在 GitHub Actions 的 Linux job 上，用真实 hook 命令驱动完整流程：安装、绑定、完成提醒、看着会话时不提醒、授权与提问、推送、后台回合延迟补报、嵌套 `claude -p`、重启后重新绑定、跨窗口、空窗口、会话列表、卸载。
 
 相关笔记：后台回合判定见 [background-turn-alerts](../bug-fix/2026-11-30-background-turn-alerts.md)，价格见 [live-pricing-snapshot](../feature/2026-11-30-live-pricing-snapshot.md)。

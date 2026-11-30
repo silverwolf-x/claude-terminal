@@ -31,4 +31,4 @@ Status: implemented
 
 ## Verification
 
-`test/core.test.js` 的 `background task turns are held while tasks run…` 和 `task notification text and background task counting` 覆盖判定逻辑；`test/extension.test.js` 的 `background task turns are held; a quiet period alerts once; a new event cancels the hold` 在 GitHub Actions 的 macOS job 上，用真实 hook 命令验证延迟补报、取消以及 `alertOnBackgroundTurns`。
+`test/core.test.js` 的 `background task turns are held while tasks run…` 和 `task notification text and background task counting` 覆盖判定逻辑；`test/extension.test.js` 的 `background task turns are held; a quiet period alerts once; a new event cancels the hold` 在 GitHub Actions 的 Linux job 上，用真实 hook 命令验证延迟补报、取消以及 `alertOnBackgroundTurns`。
