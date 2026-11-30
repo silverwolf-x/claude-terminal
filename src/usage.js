@@ -82,6 +82,9 @@ function collect(text, since, seen) {
     let e;
     try { e = JSON.parse(line); } catch { continue; }
     if (e.type !== 'assistant' || !e.message?.usage) continue;
+    // Claude Code writes placeholder messages (e.g. "API Error: Connection lost mid-response") with
+    // model "<synthetic>" and zero usage: not a model, nothing billed.
+    if (e.message.model === '<synthetic>') continue;
     const t = Date.parse(e.timestamp);
     if (!(t >= since)) continue;
     seen.set(e.message.id || e.uuid || `${t}:${seen.size}`, { model: e.message.model, usage: e.message.usage });

@@ -1,5 +1,8 @@
 # Changelog
 
+## 12.0.4
+- The usage tooltip no longer lists `<synthetic>` ("price unknown"): these are placeholder messages Claude Code writes for API errors such as a dropped connection, with zero tokens. Models with no tokens today are no longer listed.
+
 ## 12.0.3
 
 **Breaking: alerts now come only from Claude Code hooks.**

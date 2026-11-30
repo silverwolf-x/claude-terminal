@@ -249,6 +249,13 @@ test('unknown models are not priced; custom pricing applies; 1h cache costs 2x',
   assert.strictEqual(usage.usageFromText(usageLine('a', '2026-01-01T01:00:00Z', 'claude-sonnet-4', u), since).cost, 6);
 });
 
+test("Claude Code's synthetic placeholder messages are not a model", () => {
+  const zero = { input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 };
+  const t = usage.usageFromText([usageLine('s1', '2026-01-01T01:00:00Z', '<synthetic>', zero), usageLine('m1', '2026-01-01T01:00:01Z')].join('\n'), 0);
+  assert.deepStrictEqual(Object.keys(t.byModel), ['claude-sonnet-4-5']);
+  assert.strictEqual(t.unpricedTokens, 0);
+});
+
 test('pricing families', () => {
   assert.strictEqual(usage.pricing('claude-3-haiku-20240307').input, 0.25);
   assert.strictEqual(usage.pricing('claude-3-5-haiku-20241022').input, 0.8);

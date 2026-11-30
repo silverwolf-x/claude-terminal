@@ -82,7 +82,7 @@ class UsageStatus {
     const md = new vscode.MarkdownString();
     md.appendMarkdown('**Claude usage today** (all sessions)\n\n');
     md.appendMarkdown(`| | tokens |\n|---|---:|\n| Input | ${fmt(t.input)} |\n| Output | ${fmt(t.output)} |\n| Cache read | ${fmt(t.cacheRead)} |\n| Cache write | ${fmt(t.cacheWrite)} |\n\n`);
-    for (const [m, v] of Object.entries(t.byModel).sort((a, b) => b[1].tokens - a[1].tokens)) {
+    for (const [m, v] of Object.entries(t.byModel).filter(([, x]) => x.tokens > 0).sort((a, b) => b[1].tokens - a[1].tokens)) {
       md.appendMarkdown('- ');
       md.appendText(m);
       md.appendMarkdown(`: ${fmt(v.tokens)}${v.priced ? ` · ~$${v.cost.toFixed(2)}` : ' · price unknown'}\n`);
