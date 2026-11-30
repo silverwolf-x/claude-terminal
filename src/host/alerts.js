@@ -12,7 +12,6 @@ const MIN_SOUND_GAP_MS = 1500;
 /** Windows that don't own the session's terminal let the owner claim the event first. */
 const NON_OWNER_CLAIM_DELAY_MS = 700;
 const DEFAULT_BACKGROUND_DELAY_S = 180;
-
 class Alerts {
   /**
    * @param {{
@@ -149,6 +148,9 @@ class Alerts {
         this.log.info(`Background task quiet for ${delay}s: treating the last turn as finished`);
         this.raise('done', sid, info);
       }, delay * 1000));
+    } else {
+      const s = this.sessions.get(sid);
+      if (s) s.status = 'done';
     }
   }
 
@@ -158,6 +160,7 @@ class Alerts {
   }
 
   acknowledge(sid) {
+    this.cancelHold(sid);
     clearTimeout(this.claimTimers.get(sid));
     this.claimTimers.delete(sid);
     if (this.pending.delete(sid)) {
@@ -170,7 +173,6 @@ class Alerts {
 
   /** Forget a session entirely (it left this window's scope). */
   forget(sid) {
-    this.cancelHold(sid);
     this.acknowledge(sid);
   }
 
@@ -181,8 +183,7 @@ class Alerts {
 
   /** "Clear Alerts": pending alerts, and held background-turn alerts that would fire later. */
   clear() {
-    for (const sid of [...this.holdTimers.keys()]) this.cancelHold(sid);
-    for (const sid of [...this.pending.keys()]) this.acknowledge(sid);
+    for (const sid of new Set([...this.holdTimers.keys(), ...this.pending.keys()])) this.acknowledge(sid);
   }
 
   /** Pending alerts, most urgent first. */

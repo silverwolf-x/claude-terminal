@@ -445,6 +445,8 @@ test('background task turns are held while tasks run; your own turns always aler
   assert.ok(!fx[3].alert && fx[3].hold, 'automatic turn with running tasks → hold');
   assert.strictEqual(fx[3].hold.running, 1);
   assert.strictEqual(fx[3].hold.durationMs, 3000, 'duration counts from your last prompt');
+  const later = reduceAll([UP('quick fix'), STOP(), UP(note()), STOP({ background_tasks: RUNNING })]);
+  assert.strictEqual(later[3].hold.durationMs, 1000, 'a finished human turn no longer anchors the duration');
   const finished = reduceAll([UP(note('completed')), STOP({ background_tasks: [] })]);
   assert.strictEqual(finished[1].alert.kind, 'done', 'no task left → a real finish');
   const mixed = reduceAll([UP(note()), UP('also do X'), STOP({ background_tasks: RUNNING })]);
@@ -457,6 +459,12 @@ test('needs-input events: permission prompts and questions alert; idle reminders
   const perm = hookEvents.reduce({}, { hook_event_name: 'Notification', notification_type: 'permission_prompt', message: 'Claude needs your permission to use Bash' }, 0);
   assert.deepStrictEqual(perm.alert, { kind: 'attention', message: 'Claude needs your permission to use Bash' });
   for (const t of ['idle_prompt', 'auth_success']) assert.deepStrictEqual(hookEvents.reduce({}, { hook_event_name: 'Notification', notification_type: t }, 0), {});
+  const [, interrupted, next] = reduceAll([UP('long job'), { hook_event_name: 'Notification', notification_type: 'idle_prompt' }, UP(note()), STOP({ background_tasks: RUNNING })]);
+  assert.deepStrictEqual(interrupted, { status: 'idle' }, 'idle reminder closes a turn interrupted without Stop');
+  assert.ok(next.status === 'running');
+  const plan = reduceAll([UP('plan it'), { hook_event_name: 'PreToolUse', tool_name: 'ExitPlanMode' }, { hook_event_name: 'Notification', notification_type: 'permission_prompt', message: 'x' }, { hook_event_name: 'Notification', notification_type: 'idle_prompt' }]);
+  assert.ok(plan[1].alert && !plan[2].alert, 'the plan dialog alerts once');
+  assert.deepStrictEqual(plan[3], {}, 'idle reminder on an open dialog keeps the turn');
   const q = hookEvents.reduce({}, { hook_event_name: 'PreToolUse', tool_name: 'AskUserQuestion', tool_input: { questions: [{ question: 'Which DB?' }] } }, 0);
   assert.strictEqual(q.alert.message, 'Question: Which DB?');
   assert.strictEqual(hookEvents.reduce({}, { hook_event_name: 'PreToolUse', tool_name: 'ExitPlanMode' }, 0).alert.message, 'Plan ready for review');

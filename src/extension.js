@@ -143,7 +143,7 @@ function onHookEvent(tid, ev, key) {
   const now = Date.now();
   const fx = hookEvents.reduce(s.turn, ev, now);
   if (fx.title && !s.title) s.title = fx.title;
-  if (fx.ack) { alerts.cancelHold(s.id); alerts.acknowledge(s.id); }
+  if (fx.ack) alerts.acknowledge(s.id);
   if (fx.status) { s.status = fx.status; s.updatedAt = now; }
   // Started in a Claude terminal of another VS Code window: that window makes the noise.
   const route = { project, dedupKey: `hook:${key}`, foreign: !!tid && !ours };

@@ -32,7 +32,7 @@ function askMessage(ev) {
 }
 
 /**
- * @typedef {{turnOpen?: boolean, turnHuman?: boolean, turnAuto?: boolean, promptAt?: number, humanPromptAt?: number}} Turn
+ * @typedef {{turnOpen?: boolean, turnHuman?: boolean, turnAuto?: boolean, promptAt?: number, humanPromptAt?: number, waiting?: 'ask'|'permission'}} Turn
  *   Per-session turn bookkeeping, mutated by `reduce`.
  * @typedef {{kind: 'done'|'attention', message: string, durationMs?: number}} Alert
  * @typedef {{
@@ -68,6 +68,7 @@ function reduce(turn, ev, now) {
       if (auto) turn.turnAuto = true;
       else { turn.turnHuman = true; turn.humanPromptAt = now; }
       turn.promptAt = now;
+      turn.waiting = undefined;
       return { status: 'running', ack: true, title: !auto && ev.prompt ? summarize(ev.prompt, 70) : undefined };
     }
 
@@ -79,8 +80,10 @@ function reduce(turn, ev, now) {
       // Close the turn completely: a next turn whose UserPromptSubmit we never saw must not inherit it.
       turn.turnOpen = false;
       turn.turnAuto = turn.turnHuman = false;
+      turn.waiting = undefined;
       const message = summarize(ev.last_assistant_message || '');
       const running = runningBackgroundTasks(ev);
+      if (!running) turn.humanPromptAt = undefined; // the work it started is over
       if (autoTurn && running > 0) {
         const since = turn.humanPromptAt || turn.promptAt;
         return { status: 'running', hold: { kind: 'done', message, running, durationMs: since ? now - since : undefined } };
@@ -90,17 +93,28 @@ function reduce(turn, ev, now) {
 
     case 'Notification': {
       const type = ev.notification_type || '';
-      // idle_prompt repeats "waiting for input" 60 s after every stop; auth_success is not a request
-      if (type === 'idle_prompt' || type === 'auth_success') return {};
+      // idle_prompt repeats "waiting for input" 60 s after every stop. A turn still open then was
+      // interrupted (Esc sends no Stop): close it. auth_success is not a request.
+      if (type === 'idle_prompt') {
+        if (!turn.turnOpen || turn.waiting) return {}; // still on a question / permission dialog
+        turn.turnOpen = turn.turnAuto = turn.turnHuman = false;
+        return { status: 'idle' };
+      }
+      if (type === 'auth_success') return {};
+      // The dialog of an AskUserQuestion / ExitPlanMode already alerted: one alert per wait.
+      if (turn.waiting === 'ask') return { status: 'attention' };
+      turn.waiting = 'permission';
       return { status: 'attention', alert: { kind: 'attention', message: summarize(ev.message || 'Claude needs your attention') } };
     }
 
     case 'PreToolUse':
       if (!ASK_TOOLS.includes(ev.tool_name)) return {};
+      turn.waiting = 'ask';
       return { status: 'attention', alert: { kind: 'attention', message: askMessage(ev) } };
 
     case 'PostToolUse':
       if (!ASK_TOOLS.includes(ev.tool_name)) return {};
+      turn.waiting = undefined;
       return { status: 'running', ack: true }; // the question was answered / the plan approved
 
     default:
