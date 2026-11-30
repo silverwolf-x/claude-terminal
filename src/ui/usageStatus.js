@@ -156,6 +156,7 @@ class UsageStatus {
       : w && (w.status === 'allowed_warning' || w.utilization >= 0.9) ? new vscode.ThemeColor('statusBarItem.warningBackground') : undefined;
 
     const md = new vscode.MarkdownString('', true);
+    md.supportHtml = true; // only for <br> inside table cells; no styling
     md.isTrusted = { enabledCommands: [REFRESH_COMMAND] };
     this.renderUsage(md, t, tokens, showCost);
     if (this.cfg('usage.showLimits')) this.renderLimits(md);
@@ -166,46 +167,61 @@ class UsageStatus {
 
   renderUsage(md, t, tokens, showCost) {
     const fmt = util.formatTokens;
-    md.appendMarkdown('$(pulse) **Today** · all sessions\n\n');
-    const rows = KINDS.map(([k, label]) => `| ${label} | ${fmt(t[k])} |${showCost ? ` ${money(t.costBy[k])} |` : ''}`);
+    const models = Object.entries(t.byModel).filter(([, v]) => v.tokens > 0).sort((a, b) => b[1].tokens - a[1].tokens);
+    const sub = [
+      showCost ? `${fmt(tokens)} tokens` : null,
+      models.length === 1 ? `all on \`${models[0][0].replace(/`/g, '')}\`` : models.length > 1 ? `${models.length} models` : null,
+      'all sessions',
+    ].filter(Boolean).join(' · ');
+    md.appendMarkdown(`#### ${showCost ? money(t.cost) : `${fmt(tokens)} tokens`} today\n\n${sub}\n\n`);
+
+    const share = (k) => (t.cost > 0 ? t.costBy[k] / t.cost : 0);
     md.appendMarkdown([
-      `| | Tokens |${showCost ? ' Cost |' : ''}`,
-      `|:--|--:|${showCost ? '--:|' : ''}`,
-      ...rows,
-      `| **Total** | **${fmt(tokens)}** |${showCost ? ` **${money(t.cost)}** |` : ''}`,
+      `| | Tokens |${showCost ? ' Cost | Share of cost |' : ''}`,
+      `|:--|--:|${showCost ? '--:|:--|' : ''}`,
+      ...KINDS.map(([k, label]) => `| ${label} | ${fmt(t[k])} |${showCost ? ` ${money(t.costBy[k])} | \`${limits.bar(share(k), 10)}\` ${pct(share(k))} |` : ''}`),
     ].join('\n') + '\n\n');
 
-    const models = Object.entries(t.byModel).filter(([, v]) => v.tokens > 0).sort((a, b) => b[1].tokens - a[1].tokens);
-    if (models.length === 1) {
-      md.appendMarkdown(`All on \`${models[0][0].replace(/`/g, '')}\`\n\n`);
-    } else if (models.length > 1) {
+    if (models.length > 1) {
       md.appendMarkdown([
         `| Model | Tokens |${showCost ? ' Cost |' : ''}`,
         `|:--|--:|${showCost ? '--:|' : ''}`,
-        ...models.map(([m, v]) => `| ${cell(m)} | ${fmt(v.tokens)} |${showCost ? ` ${v.priced ? money(v.cost) : '—'} |` : ''}`),
+        ...models.map(([m, v]) => `| \`${m.replace(/`/g, '')}\` | ${fmt(v.tokens)} |${showCost ? ` ${v.priced ? money(v.cost) : '—'} |` : ''}`),
       ].join('\n') + '\n\n');
     }
   }
 
+  /** One row per token, one column per limit window any token reported (5 hours, Weekly, Weekly · Fable, …). */
   renderLimits(md) {
-    md.appendMarkdown('---\n\n$(dashboard) **Plan limits**\n\n');
-    if (!this.limitsAt) { md.appendMarkdown('$(sync~spin) Checking…\n\n'); return; }
+    md.appendMarkdown('---\n\n');
+    if (!this.limitsAt) { md.appendMarkdown('**Plan limits** $(sync~spin) checking…\n\n'); return; }
     if (!this.limits.length) {
-      md.appendMarkdown('_No Claude subscription token (`sk-ant-oat…`) found in `~/.claude/settings.json` or `~/.claude/.credentials.json`._\n\n');
+      md.appendMarkdown('**Plan limits** — _no Claude subscription token (`sk-ant-oat…`) in `~/.claude/settings.json` or `~/.claude/.credentials.json`._\n\n');
       return;
     }
+    const cols = new Map();
+    for (const r of this.limits) if (r.ok) for (const w of r.windows) if (!cols.has(w.id)) cols.set(w.id, w.label);
+    const rank = (id) => (id === '5h' ? 0 : id === '7d' ? 1 : 2);
+    const ids = [...cols.keys()].sort((a, b) => rank(a) - rank(b) || a.localeCompare(b));
     const now = Date.now();
-    for (const r of this.limits) {
-      md.appendMarkdown(`\`${r.name.replace(/`/g, '')}\`${r.active ? ' · **in use**' : ''}  \n`);
-      if (!r.ok) { md.appendMarkdown(`$(error) ${cell(r.error)}\n\n`); continue; }
-      const width = Math.max(...r.windows.map((x) => x.id.length));
-      const lines = r.windows.map((x) => {
-        const flag = x.status === 'rejected' ? ' $(error) limit reached' : x.status === 'allowed_warning' ? ' $(warning) almost used up' : '';
-        const reset = x.resetAt ? ` resets ${limits.formatAt(x.resetAt, now)} (${limits.formatIn(x.resetAt, now)})` : '';
-        return `\`${x.id.padEnd(width)} ${limits.bar(x.utilization)} ${pct(x.utilization).padStart(4)}\`${reset}${flag}`;
-      });
-      md.appendMarkdown(lines.join('  \n') + '\n\n');
-    }
+    const short = (name) => name.replace(/^CLAUDE_CODE_OAUTH_/, '').replace(/`/g, '');
+    const windowCell = (w) => {
+      if (!w) return '—';
+      const flag = w.status === 'rejected' ? ' $(error)' : w.status === 'allowed_warning' ? ' $(warning)' : '';
+      const at = w.resetAt ? limits.formatAt(w.resetAt, now) : '';
+      const when = w.status === 'rejected' ? `**limit reached**${at ? ` · ${at}` : ''}` : w.resetAt ? `${limits.formatIn(w.resetAt, now)} · ${at}` : '';
+      return `\`${limits.bar(w.utilization, 10)}\` ${pct(w.utilization)}${flag}${when ? `<br>${when}` : ''}`;
+    };
+    const rows = this.limits.map((r) => {
+      const name = `\`${short(r.name)}\`${r.active ? '<br>_in use_' : ''}`;
+      if (!r.ok) return `| ${name} | $(error) ${cell(r.error)} |${' |'.repeat(Math.max(0, ids.length - 1))}`;
+      return `| ${name} | ${ids.map((id) => windowCell(r.windows.find((w) => w.id === id))).join(' | ')} |`;
+    });
+    md.appendMarkdown([
+      `| Plan limits | ${ids.length ? ids.map((id) => cell(cols.get(id))).join(' | ') : ''} |`,
+      `|:--|${ids.length ? ids.map(() => ':--|').join('') : ':--|'}`,
+      ...rows,
+    ].join('\n') + '\n\n');
   }
 
   renderFooter(md, t, showCost) {
@@ -213,7 +229,7 @@ class UsageStatus {
     const at = (ms) => new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
     const notes = [];
     if (showCost) {
-      const src = this.priceTable() ? `official API list prices, price list ${new Date(this.prices.fetchedAt).toLocaleDateString()} ${at(this.prices.fetchedAt)}` : 'built-in API list prices';
+      const src = this.priceTable() ? `API list prices (price list ${new Date(this.prices.fetchedAt).toLocaleDateString()} ${at(this.prices.fetchedAt)})` : 'built-in API list prices';
       notes.push(`Cost at ${src}; subscriptions bill differently.`);
       if (t.unpricedTokens) notes.push(`${fmt(t.unpricedTokens)} tokens from models without an official price are not priced.`);
     }

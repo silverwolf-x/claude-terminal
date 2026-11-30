@@ -1,5 +1,9 @@
 # Changelog
 
+## 12.0.7
+- **Fable weekly limit.** The limit check now asks Fable (falling back to Haiku when Fable is not available to a token), because Anthropic reports a model's own weekly limit only on requests to that model. The tooltip shows it as *Weekly · Fable*. Any other window Anthropic reports gets its own column too.
+- **Cleaner usage tooltip**, in VS Code's default style with no custom colors. It opens with today's cost as a heading, followed by tokens and models. Each token kind gets a *share of cost* bar. Plan limits are one table with one row per token and one column per window; each cell shows usage, then time to reset and the reset time on a second line. *Limit reached*, *not on this plan* (—) and token errors each get their own cell.
+
 ## 12.0.6
 - **Keep the computer awake while Claude works** (`power.keepAwake`, on by default). From the moment you send a prompt until Claude finishes, including background tasks it is still waiting on, idle sleep is held off. The display can still turn off; manual sleep and closing the lid still work. It uses the system's own tool (`SetThreadExecutionState` on Windows, `caffeinate -i` on macOS, `systemd-inhibit --what=idle` on Linux), so there are no new dependencies. The lock is released one minute after the last session finishes, when its terminal is closed, or after 30 minutes with no sign of life (a crashed session never sends its *finished* hook).
 

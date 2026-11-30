@@ -612,13 +612,16 @@ test('plan limits: subscription tokens from settings env, environment and login,
 test('plan limits: unified rate-limit headers → windows, in 5h / weekly order', () => {
   const l = limits.parseLimitHeaders(REAL_HEADERS);
   assert.deepStrictEqual(l.windows.map((w) => [w.id, w.label, w.utilization, w.resetAt, w.status]), [
-    ['5h', '5-hour', 0.86, 1796032800000, 'allowed'],
+    ['5h', '5 hours', 0.86, 1796032800000, 'allowed'],
     ['7d', 'Weekly', 0.31, 1796418000000, 'allowed'],
   ]);
   assert.strictEqual(l.representative, 'five_hour');
   const opus = limits.parseLimitHeaders({ ...REAL_HEADERS, 'anthropic-ratelimit-unified-7d_opus-utilization': '0.95', 'anthropic-ratelimit-unified-7d_opus-status': 'allowed_warning' });
   assert.deepStrictEqual(opus.windows.map((w) => w.id), ['5h', '7d', '7d_opus'], 'new windows appear without code changes');
   assert.strictEqual(limits.parseLimitHeaders({ 'content-type': 'application/json' }), null);
+  // seen on a real Fable request: the Fable weekly limit is reported as `7d_oi`
+  const fable = limits.parseLimitHeaders({ ...REAL_HEADERS, 'anthropic-ratelimit-unified-7d_oi-utilization': '0.14', 'anthropic-ratelimit-unified-7d_oi-reset': '1796418000', 'anthropic-ratelimit-unified-7d_oi-status': 'allowed' });
+  assert.deepStrictEqual(fable.windows.map((w) => [w.id, w.label]), [['5h', '5 hours'], ['7d', 'Weekly'], ['7d_oi', 'Weekly · Fable']]);
 });
 
 test('plan limits: probe = smallest request; retries a retired model; reports errors without the token', async () => {
@@ -637,9 +640,26 @@ test('plan limits: probe = smallest request; retries a retired model; reports er
     return models.length === 1 ? res(404, {}, '{"error":{"message":"model not found"}}') : res(200, REAL_HEADERS);
   } });
   assert.ok(retired.ok);
-  assert.deepStrictEqual(models, limits.PROBE_MODELS);
+  assert.deepStrictEqual(models, limits.PROBE_MODELS.slice(0, 2));
+  assert.strictEqual(limits.PROBE_MODELS[0], 'claude-fable-5-2', 'Fable first: only a Fable request reports the Fable weekly limit');
 
-  const bad = await limits.probeLimits(OAT(0), { fetchImpl: async () => res(401, {}, '{"error":{"message":"Invalid bearer token"}}') });
+  // Fable not usable with this token (bare 429, no limit headers): fall back to Haiku
+  models.length = 0;
+  const noFable = await limits.probeLimits(OAT(0), { fetchImpl: async (u, init) => {
+    models.push(JSON.parse(init.body).model);
+    return models.length === 1 ? res(429, {}, '{"error":{"type":"rate_limit_error","message":"Error"}}') : res(200, REAL_HEADERS);
+  } });
+  assert.ok(noFable.ok);
+  assert.deepStrictEqual(models, limits.PROBE_MODELS.slice(0, 2));
+  assert.ok(!noFable.windows.some((w) => w.id === '7d_oi'));
+
+  // nothing works: the last error is reported
+  const none = await limits.probeLimits(OAT(0), { fetchImpl: async () => res(403, {}, '{"error":{"message":"nope"}}') });
+  assert.deepStrictEqual([none.ok, none.error], [false, 'not allowed: nope']);
+
+  let tries = 0;
+  const bad = await limits.probeLimits(OAT(0), { fetchImpl: async () => { tries++; return res(401, {}, '{"error":{"message":"Invalid bearer token"}}'); } });
+  assert.strictEqual(tries, 1, 'a bad token is not retried with other models');
   assert.deepStrictEqual([bad.ok, bad.error], [false, 'token invalid or expired: Invalid bearer token']);
   assert.ok(!bad.error.includes('sk-ant'));
   const limited = await limits.probeLimits(OAT(0), { fetchImpl: async () => res(429, { ...REAL_HEADERS, 'anthropic-ratelimit-unified-5h-status': 'rejected', 'anthropic-ratelimit-unified-5h-utilization': '1' }) });

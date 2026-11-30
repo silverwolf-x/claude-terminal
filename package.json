@@ -3,7 +3,7 @@
 	"displayName": "Claude Terminal",
 	"publisher": "cjnoname",
 	"description": "Run Claude Code CLI in the editor with one shortcut. Get sound, desktop and phone alerts when Claude finishes or waits for your input, from Claude Code hooks. Session list and usage stats included.",
-	"version": "12.0.6",
+	"version": "12.0.7",
 	"icon": "icon.png",
 	"license": "MIT",
 	"repository": {
@@ -639,7 +639,7 @@
 					"claudeTerminal.usage.showLimits": {
 						"type": "boolean",
 						"default": true,
-						"markdownDescription": "Show the plan limits (5-hour and weekly windows, with reset times) of the Claude subscription tokens (`sk-ant-oat…`) found in `~/.claude/settings.json` (`env`) and `~/.claude/.credentials.json`. Each check is a 1-token Haiku request per token to `api.anthropic.com`, the only place Anthropic reports these limits; it counts toward your usage like any request. Tokens are never logged or sent anywhere else."
+						"markdownDescription": "Show the plan limits (5-hour, weekly and per-model weekly windows such as Fable, with reset times) of the Claude subscription tokens (`sk-ant-oat…`) found in `~/.claude/settings.json` (`env`) and `~/.claude/.credentials.json`. Each check is one 1-token request per token to `api.anthropic.com` (Fable, so its own weekly limit is reported; Haiku if Fable is not available), the only place Anthropic reports these limits; it counts toward your usage like any request. Tokens are never logged or sent anywhere else."
 					},
 					"claudeTerminal.usage.limitsRefreshMinutes": {
 						"type": "number",

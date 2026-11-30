@@ -1,15 +1,19 @@
-// Claude subscription plan limits (5-hour and weekly windows) for the OAuth tokens configured
-// locally. Anthropic reports them only as `anthropic-ratelimit-unified-*` response headers, so a
-// check is the smallest possible request: Haiku, max_tokens 1 (≈ 23 tokens of the 5-hour window).
+// Claude subscription plan limits (5-hour, weekly and per-model weekly windows) for the OAuth tokens
+// configured locally. Anthropic reports them only as `anthropic-ratelimit-unified-*` response
+// headers, so a check is the smallest possible request (max_tokens 1). Per-model windows only come
+// back for a request to that model: the Fable weekly limit (`7d_oi`) appears only when the probe
+// itself goes to Fable, so Fable is tried first and Haiku is the fallback.
 // Tokens are only ever sent to api.anthropic.com and never logged.
 
 const PROBE_URL = 'https://api.anthropic.com/v1/messages';
-/** Cheapest models first; the next one is tried if a model is retired (404). */
-const PROBE_MODELS = ['claude-haiku-4-5', 'claude-haiku-5-5'];
+/** Tried in order until one returns limit headers (a model may be retired or not on the plan). */
+const PROBE_MODELS = ['claude-fable-5-2', 'claude-haiku-4-5', 'claude-haiku-5-5'];
 const OAUTH_PREFIX = 'sk-ant-oat';
 const ACTIVE_ENV = 'CLAUDE_CODE_OAUTH_TOKEN';
 const UNIFIED = 'anthropic-ratelimit-unified-';
-const WINDOW_LABELS = { '5h': '5-hour', '7d': 'Weekly', '7d_opus': 'Weekly · Opus', '7d_sonnet': 'Weekly · Sonnet', '7d_oauth_apps': 'Weekly · apps' };
+const WINDOW_LABELS = {
+  '5h': '5 hours', '7d': 'Weekly', '7d_oi': 'Weekly · Fable', '7d_opus': 'Weekly · Opus', '7d_sonnet': 'Weekly · Sonnet', '7d_oauth_apps': 'Weekly · apps',
+};
 
 /**
  * Subscription tokens Claude Code could use, in Claude Code's own order of precedence (the first one
@@ -74,6 +78,7 @@ function errorText(status, body) {
  *   | {ok: false, error: string, checkedAt: number}>}
  */
 async function probeLimits(token, { fetchImpl = globalThis.fetch, timeoutMs = 15000, now = Date.now } = {}) {
+  let lastError = '';
   for (const model of PROBE_MODELS) {
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), timeoutMs);
@@ -105,10 +110,11 @@ async function probeLimits(token, { fetchImpl = globalThis.fetch, timeoutMs = 15
     const limits = parseLimitHeaders(h); // also present on 429 "limit reached" responses
     const body = await res.text().catch(() => '');
     if (limits) return { ok: true, ...limits, checkedAt: now() };
-    if (res.status === 404 || (res.status === 400 && /model/i.test(body))) continue;
-    return { ok: false, error: errorText(res.status, body), checkedAt: now() };
+    lastError = errorText(res.status, body);
+    if (res.status === 401) break; // the token itself is bad: no other model will help
+    // otherwise (model retired, not on this plan, a bare 429 …) try the next model
   }
-  return { ok: false, error: 'no limit information returned', checkedAt: now() };
+  return { ok: false, error: lastError || 'no limit information returned', checkedAt: now() };
 }
 
 /** `██████████████░░░░░░` for 0.7 at width 20. */
