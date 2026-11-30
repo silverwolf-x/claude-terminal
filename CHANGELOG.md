@@ -1,6 +1,7 @@
 # Changelog
 
-## Unreleased
+## 12.0.8
+- **Windows: click a desktop notification to jump to the session** in VS Code.
 - **Windows: hooks never hold Claude up.** Each hook starts PowerShell, which takes about a second and occasionally stalls (antivirus, load) until Claude Code's timeout, delaying your prompt by up to 30 s. The hooks are now installed with `async: true`, so Claude Code starts them in the background and moves on. Existing installs show as outdated; click the status bar item to update.
 - A plan review or question no longer alerts twice (once for the dialog, once for Claude Code's own permission prompt).
 - A turn interrupted with Esc no longer stays "running" (and no longer keeps the computer awake); approving a permission no longer lets it sleep mid-turn.
