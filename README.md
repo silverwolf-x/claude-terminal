@@ -71,6 +71,14 @@ npm ci
 npm run check   # lint + tests
 ```
 
+To release, set the new version in `package.json`, put the notes under a `## <version>` heading in `CHANGELOG.md`, then push a matching tag:
+
+```bash
+git tag v12.0.3 && git push origin v12.0.3
+```
+
+The Release workflow checks that the tag matches `package.json`, runs the full test suite, and publishes a GitHub Release. The release has the `.vsix` attached and that version's changelog as its notes.
+
 
 ## License
 
