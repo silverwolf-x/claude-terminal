@@ -436,7 +436,13 @@
 					"claudeTerminal.notification.alertOnBackgroundTurns": {
 						"type": "boolean",
 						"default": false,
-						"markdownDescription": "Also alert when Claude ends a turn that only answered a background task event (a Monitor or background command reporting progress, `<task-notification>`) while background tasks are still running. Off by default: Claude will be woken up again by the next event, so these are progress updates, not a finish. Turns you started yourself always alert."
+						"markdownDescription": "Alert immediately when Claude ends a turn that only answered a background task event (a Monitor or background command reporting progress, `<task-notification>`) while background tasks are still running. Off by default: such turns are usually progress updates, and the alert is held for `#claudeTerminal.notification.backgroundTurnDelaySeconds#` instead. Turns you started yourself always alert."
+					},
+					"claudeTerminal.notification.backgroundTurnDelaySeconds": {
+						"type": "number",
+						"default": 180,
+						"minimum": 0,
+						"markdownDescription": "For turns that only answered a background task event: raise the *finished* alert if no new prompt or background event arrives within this many seconds. This catches Claude's final summary when a Monitor never exits (e.g. `tail -F`), without ringing for every progress update. `0` = never alert for these turns."
 					},
 					"claudeTerminal.notification.detectPermissionPrompts": {
 						"type": "boolean",

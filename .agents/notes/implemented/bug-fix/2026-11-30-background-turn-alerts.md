@@ -11,8 +11,9 @@ Status: implemented
 ## Decision
 
 - **回合来源**：只由 `<task-notification>` 开启、期间没有人工输入的回合，算作“自动回合”。hook 路径在 `UserPromptSubmit` 时看 `prompt` 文本，在 `Stop` 时结算。transcript 路径用 `origin.kind` 或文本前缀判断，判定逻辑在 `transcript.analyze()` 的 `autoTurn` 字段。
-- **是否压制**：自动回合结束时，如果后台任务仍在运行，就不报“完成”。“仍在运行”的判断：hook 有 `background_tasks` 字段时，看其中是否有 `running`/`pending` 状态的任务（`hooks.runningBackgroundTasks`）；老版本 Claude Code 没有这个字段时，看最后一条通知是否缺少 `<status>completed|failed|killed|stopped</status>`。被压制的回合仍记入 `lastAlert`，避免 transcript 兜底在 grace 期后补响。
-- 人工发起的回合一律照常报警，即使后台任务还在运行。设置 `notification.alertOnBackgroundTurns` 可以关掉压制。
+- **是否压制**：自动回合结束时，如果后台任务仍在运行，就不立即报“完成”。“仍在运行”的判断：hook 有 `background_tasks` 字段时，看其中是否有 `running`/`pending` 状态的任务（`hooks.runningBackgroundTasks`）；老版本 Claude Code 没有这个字段时，看最后一条通知是否缺少 `<status>completed|failed|killed|stopped</status>`。被压制的回合仍记入 `lastAlert`，避免 transcript 兜底在 grace 期后补响。
+- **延迟补报**：被压制的回合会按会话挂一个计时器（`backgroundTimers`，时长为 `notification.backgroundTurnDelaySeconds`，默认 180 秒）。期间如有新的 `UserPromptSubmit`（人工的或自动的），或 transcript 出现晚于该回合的新活动，计时器就取消；到期仍无动静，就把这最后一个回合当作“完成”报一次。这样永不退出的 Monitor（如 `tail -F`）的最终总结也能响，中间的进度回合仍然不响。设为 0 表示这类回合永不提醒。
+- 人工发起的回合一律立即报警，即使后台任务还在运行。设置 `notification.alertOnBackgroundTurns` 后，每个自动回合也立即报警。
 - 有可用 hook 的会话不再启用授权时间猜测（`checkTranscript` 的 `tool` 分支）。`ask`（AskUserQuestion / ExitPlanMode）属于确定性检测，保留不变。
 - `<task-notification>` 不再计入 `isRealPrompt`，也就不会被拿来当会话标题或 prompt 时间。
 
@@ -21,12 +22,13 @@ Status: implemented
 - **凡是后台任务还在运行就不报完成（不管回合是谁发起的）** — 最强理由：语义最纯粹，Claude 会被下一个事件唤醒。否决原因：常驻 dev server 这类后台任务永远不会结束，会让所有真正的完成都静音。
 - **只要是 `<task-notification>` 回合就不报（不看后台任务）** — 最强理由：规则简单。否决原因：后台 `npm test` 跑完通知 Claude、Claude 总结结果，这是真正的结束，用户需要知道。
 - **压制后改用 `idle_prompt`（60 秒无输入）延迟补报** — 最强理由：能覆盖“最后一次总结”。否决原因：用户本地日志里，中间回合之间的间隔也超过 60 秒（15:33:41 的 `idle_prompt` 就落在两次 Monitor 事件之间），照样误报。
+- **把 `alertOnBackgroundTurns` 默认打开** — 最强理由：最后一次总结一定立即响。否决原因：这等于让每个中间进度回合都立即响，回到最初要修的误报（用户本地 15:31–15:35 约十次）。最终和用户一起选了延迟补报。
 
 ## Consequences
 
 - **收益**：Monitor 驱动的长任务不再每个事件都响一次。auto 模式下的长命令不再误报“需要输入”。
-- **代价与已知上限**：如果 Monitor 用 `tail -F` 这类永不退出的命令，最后那条总结性回合也会被当作中间回合而不响（用户本地 07:34:55 那轮就是这样）。此时 `background_tasks` 和真正的结束无从区分，只能靠 `alertOnBackgroundTurns` 兜底。如果 Claude Code 将来提供“任务已全部完成”之类的明确信号，应改用那个信号。授权检测此后完全依赖 hook 的 `permission_prompt`，如果某个 Claude Code 版本不再发这个事件，就需要恢复时间猜测。
+- **代价与已知上限**：永不退出的 Monitor 的最终总结会晚 `backgroundTurnDelaySeconds` 才响（默认 3 分钟）。如果两次进度事件的间隔超过这个时长，中间回合也会被补报一次。用户本地日志里最长间隔约 91 秒，3 分钟留有余量，事件更稀疏的任务可以调大。如果 Claude Code 将来提供“任务已全部完成”之类的明确信号，应改用那个信号，不再按时间猜。授权检测此后完全依赖 hook 的 `permission_prompt`，如果某个 Claude Code 版本不再发这个事件，就需要恢复时间猜测。
 
 ## Verification
 
-`test/core.test.js` 的 `turns started only by task notifications…` 和 `running background tasks…` 用例覆盖判定逻辑。`test/extension.test.js` 的 `background task turns stay quiet…` 和 `hooked session: a long-running tool…` 两个 e2e 用例在 GitHub Actions 的 macOS job 中运行。
+`test/core.test.js` 的 `turns started only by task notifications…` 和 `running background tasks…` 用例覆盖判定逻辑。`test/extension.test.js` 的 `background task turns stay quiet…`、`a background turn followed by silence alerts after the delay…`（延迟补报和取消）和 `hooked session: a long-running tool…` 三个 e2e 用例在 GitHub Actions 的 macOS job 中运行。

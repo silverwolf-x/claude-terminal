@@ -89,6 +89,9 @@ const fallbackTimers = new Map();
 const handledKeys = new Map();
 /** sessionId -> delayed claim for windows that don't own the session */
 const claimTimers = new Map();
+/** sessionId -> delayed "finished" for a background-task turn, cancelled if Claude wakes up again */
+const backgroundTimers = new Map();
+const DEFAULT_BACKGROUND_DELAY_S = 180;
 let tickTimer = null;
 let focusTimer = null;
 
@@ -382,17 +385,33 @@ function alreadyAlerted(sessionId, kind, sinceMs) {
 
 /**
  * A turn that only answered automatic task notifications (background Monitor/shell events) while
- * background work is still running is an intermediate update, not Claude finishing: it will be
- * woken up again by the next event. Records it like an alert so the transcript fallback stays quiet.
- * @returns {boolean} true when the done alert was skipped
+ * background work is still running is usually an intermediate update: Claude is woken up again by
+ * the next event. So the "finished" alert is held back for `notification.backgroundTurnDelaySeconds`
+ * and only raised if no new prompt or event arrives meanwhile — which catches the real final summary
+ * of a Monitor that never exits. Records the turn like an alert so the transcript fallback stays quiet.
+ * @param {object} info raiseAlert info for the delayed alert
+ * @returns {boolean} true when the immediate done alert was skipped
  */
-function skipBackgroundTurn(s, runningTasks) {
+function skipBackgroundTurn(s, runningTasks, info) {
   if (cfg('notification.alertOnBackgroundTurns')) return false;
-  lastAlert.set(s.id, { kind: 'done', at: Date.now() });
+  const now = Date.now();
+  lastAlert.set(s.id, { kind: 'done', at: now });
   clearMapTimer(fallbackTimers, `${s.id}:done`);
+  clearMapTimer(backgroundTimers, s.id);
   s.status = 'running';
-  s.updatedAt = Date.now();
-  out.info(`Skip done alert: automatic turn (background task event)${runningTasks ? `, ${runningTasks} background task(s) still running` : ''}`);
+  s.updatedAt = now;
+  const raw = Number(cfg('notification.backgroundTurnDelaySeconds') ?? DEFAULT_BACKGROUND_DELAY_S);
+  const delay = Number.isFinite(raw) ? Math.max(0, raw) : DEFAULT_BACKGROUND_DELAY_S;
+  out.info(`Hold done alert: automatic turn (background task event)${runningTasks ? `, ${runningTasks} background task(s) still running` : ''}${delay ? `; alerting in ${delay}s unless Claude resumes` : ''}`);
+  if (delay > 0) {
+    backgroundTimers.set(s.id, setTimeout(() => {
+      backgroundTimers.delete(s.id);
+      const cur = sessions.get(s.id);
+      if (!cur || Math.max(cur.promptAt || 0, cur.activityAt || 0) > now) return; // Claude resumed
+      out.info(`Background task quiet for ${delay}s: treating the last turn as finished`);
+      raiseAlert('done', s.id, info);
+    }, delay * 1000));
+  }
   return true;
 }
 
@@ -638,11 +657,15 @@ function checkTranscript(file) {
       s.activityAt = Math.max(s.activityAt || 0, a.lastAt || 0);
       clearMapTimer(fallbackTimers, `${s.id}:done`);
       clearMapTimer(fallbackTimers, `${s.id}:attention`);
+      if (a.lastAt > (lastAlert.get(s.id)?.at || 0)) clearMapTimer(backgroundTimers, s.id); // Claude resumed
       // A new prompt or tool result means the user has responded
       if (pending.has(s.id) && a.lastAt > pending.get(s.id).at) acknowledge(s.id);
       break;
     case 'done':
-      if (a.backgroundRunning && fresh && !hookedSessions.has(s.id) && skipBackgroundTurn(s, 0)) break;
+      if (a.backgroundRunning && fresh && !hookedSessions.has(s.id) && skipBackgroundTurn(s, 0, {
+        message: a.message, project, dedupKey: `${dedupKey}:done`,
+        durationMs: a.lastPromptAt ? a.lastAt - a.lastPromptAt : undefined,
+      })) break;
       if (s.status !== 'attention') s.status = 'done';
       if (!fresh) break;
       transcriptAlert('done', s, a.lastAt, { message: a.message, durationMs: a.lastPromptAt ? a.lastAt - a.lastPromptAt : undefined, project, dedupKey: `${dedupKey}:done` });
@@ -839,7 +862,7 @@ function disposeWatchers() {
   rootWatcher = settingsWatcher = null;
   stopEventsWatcher();
   pushService?.cancelAll();
-  for (const m of [fileTimers, permTimers, fallbackTimers, claimTimers]) { for (const k of [...m.keys()]) clearMapTimer(m, k); }
+  for (const m of [fileTimers, permTimers, fallbackTimers, claimTimers, backgroundTimers]) { for (const k of [...m.keys()]) clearMapTimer(m, k); }
 }
 
 // ── Hooks (precise mode) ─────────────────────────────────────────────────────
@@ -1025,7 +1048,8 @@ function handleHookEvent(tid, ev, eventKey = '') {
     case 'UserPromptSubmit': {
       const auto = transcript.isAutoPromptText(ev.prompt);
       if (!s.turnOpen) { s.turnOpen = true; s.turnHuman = false; s.turnAuto = false; }
-      if (auto) s.turnAuto = true; else s.turnHuman = true;
+      if (auto) s.turnAuto = true; else { s.turnHuman = true; s.humanPromptAt = Date.now(); }
+      clearMapTimer(backgroundTimers, s.id);
       s.status = 'running';
       s.promptAt = Date.now();
       s.updatedAt = Date.now();
@@ -1040,7 +1064,11 @@ function handleHookEvent(tid, ev, eventKey = '') {
       // Older Claude Code versions don't send background_tasks: then judge from the notification itself
       const running = Array.isArray(ev.background_tasks) ? hooks.runningBackgroundTasks(ev)
         : (autoTurn && s.file && transcript.analyze(transcript.readRecent(s.file)).backgroundRunning ? 1 : 0);
-      if (autoTurn && running > 0 && skipBackgroundTurn(s, running)) break;
+      if (autoTurn && running > 0) {
+        const message = s.file ? transcript.analyze(transcript.readRecent(s.file)).message : '';
+        const since = s.humanPromptAt || s.promptAt;
+        if (skipBackgroundTurn(s, running, { message, project, durationMs: since ? Date.now() - since : undefined, dedupKey, foreign })) break;
+      }
       // Transcript detection may already have reported this turn (e.g. window opened mid-session)
       if (alreadyAlerted(s.id, 'done', Math.max(Date.now() - 15000, s.promptAt || 0, s.activityAt || 0))) break;
       let message = '';

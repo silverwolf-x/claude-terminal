@@ -407,6 +407,31 @@ test('end to end', async (t) => {
     await commands['claude-terminal.clearAlerts']();
   });
 
+  await t.test('a background turn followed by silence alerts after the delay; a new event cancels it', async () => {
+    const tid = t3.creationOptions.env.CLAUDE_TERMINAL_ID;
+    settings['notification.backgroundTurnDelaySeconds'] = 3;
+    await wait(1600);
+    const before = sounds().length;
+    const running = [{ id: 'm1', type: 'monitor', status: 'running' }];
+    const event = (n) => `<task-notification>\n<task-id>m1</task-id>\n<summary>Monitor event: "probe"</summary>\n<event>row ${n}</event>\n</task-notification>`;
+    const backgroundTurn = (n, reply) => {
+      fireHook(tid, { hook_event_name: 'UserPromptSubmit', session_id: 'BG', prompt: event(n), transcript_path: bgFile });
+      append('BG', WS, prompt(event(n), { origin: { kind: 'task-notification' } }), done(reply));
+      fireHook(tid, { hook_event_name: 'Stop', session_id: 'BG', transcript_path: bgFile, background_tasks: running });
+    };
+    backgroundTurn(2, 'Waiting.');
+    await wait(2000);
+    backgroundTurn(3, 'Probe finished: thetadatadx is not faster.'); // within the delay → first hold is cancelled
+    await wait(2000);
+    assert.strictEqual(sounds().length, before, 'nothing yet: 2s after the last turn');
+    await wait(2500);
+    assert.strictEqual(sounds().length, before + 1, 'quiet for 3s → the last turn counts as finished');
+    await wait(2000);
+    assert.strictEqual(sounds().length, before + 1, 'exactly one alert');
+    delete settings['notification.backgroundTurnDelaySeconds'];
+    await commands['claude-terminal.clearAlerts']();
+  });
+
   await t.test('hooked session: a long-running tool is not mistaken for a permission prompt', async () => {
     const tid = t3.creationOptions.env.CLAUDE_TERMINAL_ID;
     await wait(1600);

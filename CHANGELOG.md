@@ -2,7 +2,7 @@
 
 ## Unreleased
 - Usage cost now comes from a public price snapshot (LiteLLM `model_prices_and_context_window.json`) instead of a hard-coded table. Any model with an official vendor price is priced (Claude, GPT, Gemini, DeepSeek, Grok, Kimi, GLM, Qwen, Mistral…). Only the maker's own list price is used, never reseller, gateway or cloud prices. The snapshot is refreshed daily and cached, and the built-in table is used only as a fallback. Cache-read, 1-hour cache and long-context (>200k) prices come from the snapshot. New setting `usage.pricingUrl`; leave it empty to stay offline.
-- No more *finished* alerts for intermediate turns: when Claude only answers a background task event (`<task-notification>` from a Monitor or a background command) while tasks are still running, it stays quiet. New setting `notification.alertOnBackgroundTurns` turns these alerts back on.
+- No more *finished* alerts for intermediate turns: when Claude only answers a background task event (`<task-notification>` from a Monitor or a background command) while tasks are still running, the alert is held back. If nothing new happens within `notification.backgroundTurnDelaySeconds` (default 180 s), the last turn counts as finished and alerts. This also catches the final summary of a Monitor that never exits. `notification.alertOnBackgroundTurns` alerts for every such turn immediately.
 - Sessions with working hooks no longer get the timing-based "permission needed" guess. A long command that auto mode approved no longer rings as *needs your input*.
 - Task notifications are no longer used as session titles or prompt times.
 
