@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+- Usage cost now comes from a public price snapshot (LiteLLM `model_prices_and_context_window.json`) instead of a hard-coded table. It is refreshed daily and cached, and the built-in table is used only as a fallback. Cache-read, 1-hour cache and long-context (>200k) prices come from the snapshot. New setting `usage.pricingUrl`; leave it empty to stay offline.
+- No more *finished* alerts for intermediate turns: when Claude only answers a background task event (`<task-notification>` from a Monitor or a background command) while tasks are still running, it stays quiet. New setting `notification.alertOnBackgroundTurns` turns these alerts back on.
+- Sessions with working hooks no longer get the timing-based "permission needed" guess. A long command that auto mode approved no longer rings as *needs your input*.
+- Task notifications are no longer used as session titles or prompt times.
+
 ## 2.0.3
 - Editor title button now uses the colored logo instead of a dark monochrome icon.
 

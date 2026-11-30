@@ -371,6 +371,58 @@ test('end to end', async (t) => {
     lookAway();
   });
 
+  const bgFile = path.join(projDir(WS), 'BG.jsonl');
+  await t.test('background task turns stay quiet while tasks run; your own turn and the final one alert', async () => {
+    const tid = t3.creationOptions.env.CLAUDE_TERMINAL_ID;
+    await wait(1600);
+    fs.writeFileSync(bgFile, entry('BG', WS, { ...prompt('start the probe'), entrypoint: 'cli' }) + '\n');
+    fireHook(tid, { hook_event_name: 'SessionStart', session_id: 'BG', source: 'startup', transcript_path: bgFile });
+    fireHook(tid, { hook_event_name: 'UserPromptSubmit', session_id: 'BG', prompt: 'start the probe', transcript_path: bgFile });
+    await wait(300);
+    let before = sounds().length;
+    const running = [{ id: 'm1', type: 'monitor', status: 'running' }];
+    append('BG', WS, done('Monitor started.'));
+    fireHook(tid, { hook_event_name: 'Stop', session_id: 'BG', transcript_path: bgFile, background_tasks: running });
+    await wait(1500);
+    assert.strictEqual(sounds().length, before + 1, 'a turn you started alerts even with tasks running');
+    await commands['claude-terminal.clearAlerts']();
+    await wait(1600);
+
+    before = sounds().length;
+    const event = '<task-notification>\n<task-id>m1</task-id>\n<summary>Monitor event: "probe"</summary>\n<event>row 1</event>\n</task-notification>';
+    fireHook(tid, { hook_event_name: 'UserPromptSubmit', session_id: 'BG', prompt: event, transcript_path: bgFile });
+    await wait(300);
+    append('BG', WS, prompt(event, { origin: { kind: 'task-notification' } }), done('Waiting.'));
+    fireHook(tid, { hook_event_name: 'Stop', session_id: 'BG', transcript_path: bgFile, background_tasks: running });
+    await wait(6500); // past the hook grace period: the transcript fallback must stay quiet too
+    assert.strictEqual(sounds().length, before, 'progress update, not a finish');
+    assert.ok(!statusItems['claudeTerminal.bell'].visible);
+
+    fireHook(tid, { hook_event_name: 'UserPromptSubmit', session_id: 'BG', prompt: event.replace('row 1', 'EXIT_CODE=0'), transcript_path: bgFile });
+    await wait(300);
+    append('BG', WS, prompt(event, { origin: { kind: 'task-notification' } }), done('All done.'));
+    fireHook(tid, { hook_event_name: 'Stop', session_id: 'BG', transcript_path: bgFile, background_tasks: [] });
+    await wait(1500);
+    assert.strictEqual(sounds().length, before + 1, 'no tasks left: Claude really finished');
+    await commands['claude-terminal.clearAlerts']();
+  });
+
+  await t.test('hooked session: a long-running tool is not mistaken for a permission prompt', async () => {
+    const tid = t3.creationOptions.env.CLAUDE_TERMINAL_ID;
+    await wait(1600);
+    fireHook(tid, { hook_event_name: 'UserPromptSubmit', session_id: 'BG', prompt: 'build it', transcript_path: bgFile });
+    await wait(300);
+    const before = sounds().length;
+    append('BG', WS, prompt('build it'), toolUse('Bash', { command: 'rm -rf dist' }));
+    await wait(8500); // longer than the ask delay + hook grace period
+    assert.strictEqual(sounds().length, before, 'hooks report real permission prompts; no timing guess');
+    append('BG', WS, toolResult(), done('Built.'));
+    fireHook(tid, { hook_event_name: 'Stop', session_id: 'BG', transcript_path: bgFile, background_tasks: [] });
+    await wait(1500);
+    assert.strictEqual(sounds().length, before + 1);
+    await commands['claude-terminal.clearAlerts']();
+  });
+
   await t.test('user responding during the non-owner delay cancels the alert', async () => {
     await commands['claude-terminal.clearAlerts']();
     await wait(1600);

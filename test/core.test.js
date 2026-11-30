@@ -435,4 +435,109 @@ test('uninstall cleanup removes only our hooks and files', () => {
   assert.ok(!fs.existsSync(path.join(cdir, 'claude-terminal-events')));
 });
 
+// ── live pricing snapshot ──
+const pricing = require('../src/pricing');
+const SNAPSHOT = {
+  'claude-opus-5-5': { litellm_provider: 'anthropic', input_cost_per_token: 4e-6, output_cost_per_token: 2e-5, cache_creation_input_token_cost: 5e-6, cache_creation_input_token_cost_above_1hr: 8e-6, cache_read_input_token_cost: 2e-7 },
+  'claude-opus-5': { litellm_provider: 'anthropic', input_cost_per_token: 5e-6, output_cost_per_token: 2.5e-5 },
+  'us.anthropic.claude-opus-5-5-v1:0': { litellm_provider: 'bedrock_converse', input_cost_per_token: 4.4e-6, output_cost_per_token: 2.2e-5 },
+  'claude-sonnet-4-5': { litellm_provider: 'anthropic', input_cost_per_token: 3e-6, output_cost_per_token: 1.5e-5, input_cost_per_token_above_200k_tokens: 6e-6, output_cost_per_token_above_200k_tokens: 2.25e-5 },
+  'gpt-5': { litellm_provider: 'openai', input_cost_per_token: 1e-6, output_cost_per_token: 1e-5 },
+  'claude-broken': { litellm_provider: 'anthropic' },
+};
+const close = (a, b) => assert.ok(Math.abs(a - b) < 1e-9, `${a} ≈ ${b}`);
+
+test('price snapshot: Claude models only, per MTok, direct API wins over cloud listings', () => {
+  const t = pricing.tableFromSnapshot(SNAPSHOT);
+  assert.deepStrictEqual(Object.keys(t).sort(), ['claude-opus-5', 'claude-opus-5-5', 'claude-sonnet-4-5']);
+  close(t['claude-opus-5-5'].input, 4);
+  close(t['claude-opus-5-5'].output, 20);
+  close(t['claude-opus-5-5'].cacheRead, 0.2, 'taken from the snapshot, not derived');
+  close(t['claude-opus-5-5'].cacheWrite1h, 8);
+  close(t['claude-opus-5'].cacheWrite5m, 6.25, 'missing cache prices fall back to the standard multipliers');
+  close(t['claude-sonnet-4-5'].long.input, 6);
+});
+
+test('price lookup: normalised ids, dated snapshots, no fall-through to a different model', () => {
+  const t = pricing.tableFromSnapshot(SNAPSHOT);
+  for (const id of ['claude-opus-5-5', 'claude-opus-5-5-20270101', 'claude-opus-5-5[1m]', 'eu.anthropic.claude-opus-5-5-v1:0', 'anthropic/claude-opus-5-5', 'claude-opus-5-5@20270101']) {
+    assert.strictEqual(pricing.lookup(t, id), t['claude-opus-5-5'], id);
+  }
+  assert.strictEqual(pricing.lookup(t, 'claude-opus-5-6'), null, 'a newer model is not priced as an older one');
+  assert.strictEqual(pricing.lookup(t, 'claude-opus-5-5-fast'), null);
+  assert.strictEqual(pricing.lookup(null, 'claude-opus-5-5'), null);
+});
+
+test('cost uses custom > snapshot > built-in prices, and long-context rates above 200k', () => {
+  const t = pricing.tableFromSnapshot(SNAPSHOT);
+  const u = { input_tokens: 1e6, output_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 };
+  close(usage.usageFromText(usageLine('a', '2026-01-01T01:00:00Z', 'claude-opus-5-5', u), 0, {}, t).cost, 4);
+  close(usage.usageFromText(usageLine('a', '2026-01-01T01:00:00Z', 'claude-opus-5-5', u), 0, {}, null).cost, 5, 'built-in table without a snapshot');
+  close(usage.usageFromText(usageLine('a', '2026-01-01T01:00:00Z', 'claude-opus-5-5', u), 0, { 'opus-5-5': { input: 1, output: 1 } }, t).cost, 1);
+  close(usage.usageFromText(usageLine('a', '2026-01-01T01:00:00Z', 'claude-haiku-4-5', u), 0, {}, t).cost, 1, 'unknown to the snapshot → built-in');
+  const small = { input_tokens: 100000, output_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 };
+  close(usage.usageFromText(usageLine('a', '2026-01-01T01:00:00Z', 'claude-sonnet-4-5', small), 0, {}, t).cost, 0.3);
+  const big = { input_tokens: 10000, output_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 250000 };
+  close(usage.usageFromText(usageLine('a', '2026-01-01T01:00:00Z', 'claude-sonnet-4-5', big), 0, {}, t).cost, (10000 * 6 + 250000 * 7.5) / 1e6);
+});
+
+test('price book: caches downloads, refreshes daily, keeps the old table on failure', async () => {
+  const file = path.join(tmp, 'prices', 'prices.json');
+  let now = 1e12;
+  let calls = 0;
+  let fail = false;
+  const deps = { now: () => now, download: async () => { calls++; if (fail) throw new Error('offline'); return JSON.stringify(SNAPSHOT); } };
+  const a = new pricing.PriceBook(file, deps);
+  assert.strictEqual(a.table, null);
+  assert.strictEqual(await a.refresh('u'), true);
+  assert.strictEqual(await a.refresh('u'), false, 'fresh table is not downloaded again');
+  assert.strictEqual(calls, 1);
+  const b = new pricing.PriceBook(file, deps);
+  close(b.table['claude-opus-5-5'].input, 4, 'loaded from the disk cache');
+  assert.strictEqual(await b.refresh('u'), false);
+  now += pricing.REFRESH_MS + 1;
+  fail = true;
+  assert.strictEqual(await b.refresh('u'), false);
+  assert.strictEqual(b.lastError, 'offline');
+  assert.ok(b.table['claude-opus-5-5'], 'stale table kept');
+  assert.strictEqual(await b.refresh('u'), false);
+  assert.strictEqual(calls, 2, 'failed downloads are retried hourly, not on every update');
+  fail = false;
+  assert.strictEqual(await b.refresh('other-url'), false, 'still inside the retry window');
+  now += 3600e3 + 1;
+  assert.strictEqual(await b.refresh('u'), true);
+  const empty = new pricing.PriceBook(path.join(tmp, 'prices', 'x.json'), { now: () => now, download: async () => '{"gpt-5": {}}' });
+  assert.strictEqual(await empty.refresh('u'), false, 'a snapshot without Claude models is rejected');
+});
+
+// ── background task turns ──
+const note = (status = '') => `<task-notification>\n<task-id>m1</task-id>\n${status ? `<status>${status}</status>\n` : ''}<summary>Monitor event: "probe"</summary>\n</task-notification>`;
+const auto = (status) => ({ ...user(note(status)), origin: { kind: 'task-notification', producer: 'session-task' } });
+
+test('turns started only by task notifications are automatic; any human prompt makes it a real turn', () => {
+  const a = transcript.analyze([user('run the probe'), asst('end_turn', [{ type: 'text', text: 'Started.' }]), auto(), asst('end_turn', [{ type: 'text', text: 'Waiting.' }])]);
+  assert.strictEqual(a.status, 'done');
+  assert.strictEqual(a.autoTurn, true);
+  assert.strictEqual(a.backgroundRunning, true, 'monitor events mean the task is still alive');
+  assert.strictEqual(a.lastPromptText, 'run the probe', 'notifications are not prompts');
+  const finished = transcript.analyze([user('go'), asst('end_turn', [{ type: 'text', text: 'ok' }]), auto('completed'), asst('end_turn', [{ type: 'text', text: 'All done.' }])]);
+  assert.strictEqual(finished.autoTurn, true);
+  assert.strictEqual(finished.backgroundRunning, false, 'final status: the task ended');
+  const mixed = transcript.analyze([auto(), user('also do X'), asst('end_turn', [{ type: 'text', text: 'ok' }])]);
+  assert.strictEqual(mixed.autoTurn, false);
+  const human = transcript.analyze([auto(), asst('end_turn', [{ type: 'text', text: 'ok' }]), user('next'), asst('end_turn', [{ type: 'text', text: 'ok' }])]);
+  assert.strictEqual(human.autoTurn, false, 'flags reset per turn');
+  const textOnly = transcript.analyze([user(note()), asst('end_turn', [{ type: 'text', text: 'ok' }])]);
+  assert.strictEqual(textOnly.backgroundRunning, true, 'recognised by text when origin is missing');
+  assert.strictEqual(transcript.isRealPrompt(auto()), false);
+  assert.strictEqual(transcript.isAutoPromptText(note()), true);
+  assert.strictEqual(transcript.isAutoPromptText('please explain <task-notification>'), false);
+});
+
+test('running background tasks from the Stop hook payload', () => {
+  assert.strictEqual(hooks.runningBackgroundTasks({}), 0);
+  assert.strictEqual(hooks.runningBackgroundTasks({ background_tasks: [] }), 0);
+  assert.strictEqual(hooks.runningBackgroundTasks({ background_tasks: [{ status: 'running' }, { status: 'completed' }, { status: 'pending' }, null] }), 2);
+});
+
 test.after(() => fs.rmSync(tmp, { recursive: true, force: true }));

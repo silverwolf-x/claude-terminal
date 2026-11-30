@@ -1,9 +1,11 @@
 // Today's token usage across Claude Code transcripts, with an (optional) API-price estimate.
 const fs = require('fs');
 const path = require('path');
+const prices = require('./pricing');
 
 /**
- * USD per million tokens at public API list prices, or null for models we don't know.
+ * Built-in fallback: USD per million tokens at public API list prices, or null for models we don't know.
+ * Only used when neither customPricing nor the live snapshot (see pricing.js) knows the model.
  * @param {string} model
  * @param {Record<string, {input: number, output: number}>} [custom] substring -> price, checked first
  */
@@ -25,6 +27,17 @@ function pricing(model, custom) {
   return { ...p, cacheWrite5m: p.input * 1.25, cacheWrite1h: p.input * 2, cacheRead: p.input * 0.1 };
 }
 
+/**
+ * Price for a model: customPricing (substring match) > live snapshot table > built-in table.
+ * @param {Record<string, any> | null} [table] from pricing.tableFromSnapshot
+ */
+function resolvePrice(model, custom, table) {
+  for (const [k, v] of Object.entries(custom || {})) {
+    if (k && String(model || '').toLowerCase().includes(k.toLowerCase()) && Number.isFinite(v?.input) && Number.isFinite(v?.output)) return pricing(model, { [k]: v });
+  }
+  return prices.lookup(table, model) || pricing(model);
+}
+
 function emptyTotals() {
   return { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0, unpricedTokens: 0, byModel: {} };
 }
@@ -33,7 +46,7 @@ function modelKey(model) {
   return String(model || 'unknown').replace(/^(?:[a-z]{2,4}\.)?anthropic\./, '').replace(/-v\d+:\d+$/, '');
 }
 
-function addUsage(t, model, u, custom) {
+function addUsage(t, model, u, custom, table) {
   const input = u.input_tokens || 0;
   const output = u.output_tokens || 0;
   const cacheRead = u.cache_read_input_tokens || 0;
@@ -43,7 +56,8 @@ function addUsage(t, model, u, custom) {
   const tokens = input + output + cacheRead + cacheWrite;
   t.input += input; t.output += output; t.cacheRead += cacheRead; t.cacheWrite += cacheWrite;
 
-  const p = pricing(model, custom);
+  const base = resolvePrice(model, custom, table);
+  const p = base && prices.ratesFor(base, input + cacheRead + cacheWrite);
   let cost = null;
   if (p) {
     cost = (input * p.input + output * p.output + cacheRead * p.cacheRead + write5m * p.cacheWrite5m + write1h * p.cacheWrite1h) / 1e6;
@@ -74,16 +88,16 @@ function collect(text, since, seen) {
   }
 }
 
-function totalsOf(seenMaps, custom) {
+function totalsOf(seenMaps, custom, table) {
   const totals = emptyTotals();
-  for (const seen of seenMaps) for (const { model, usage } of seen.values()) addUsage(totals, model, usage, custom);
+  for (const seen of seenMaps) for (const { model, usage } of seen.values()) addUsage(totals, model, usage, custom, table);
   return totals;
 }
 
-function usageFromText(text, since, custom) {
+function usageFromText(text, since, custom, table) {
   const seen = new Map();
   collect(text, since, seen);
-  return totalsOf([seen], custom);
+  return totalsOf([seen], custom, table);
 }
 
 const MAX_READ_PER_PASS = 32 * 1024 * 1024;
@@ -124,7 +138,7 @@ class UsageTracker {
     }
   }
 
-  async compute(now = new Date(), custom) {
+  async compute(now = new Date(), custom, table) {
     const since = dayStart(now);
     if (since !== this.day) { this.files.clear(); this.day = since; }
     let dirs;
@@ -146,8 +160,8 @@ class UsageTracker {
       }
     }
     for (const k of this.files.keys()) if (!live.has(k)) this.files.delete(k);
-    return totalsOf([...this.files.values()].map((f) => f.seen), custom);
+    return totalsOf([...this.files.values()].map((f) => f.seen), custom, table);
   }
 }
 
-module.exports = { UsageTracker, usageFromText, pricing, dayStart };
+module.exports = { UsageTracker, usageFromText, pricing, resolvePrice, dayStart };

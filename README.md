@@ -34,7 +34,7 @@ An activity-bar panel that lists recent sessions in this workspace, with their l
 The extension also has **Continue Last Conversation** and **Resume a Conversation…** commands, plus "Send File to Claude" in the Explorer context menu. You can set a custom command or arguments, and choose whether Claude opens in the editor area or the panel.
 
 ### 📊 Usage
-The status bar shows today's token usage across all sessions, broken down by model, with an estimate at public API prices.
+The status bar shows today's token usage across all sessions, broken down by model, with an estimate at public API prices. Prices come from a public snapshot ([LiteLLM's `model_prices_and_context_window.json`](https://github.com/BerriAI/litellm/blob/main/model_prices_and_context_window.json), because Anthropic has no pricing API). It is downloaded at most once a day and cached in `~/.claude/claude-terminal-state/`. That download is a plain GET and sends none of your data. If it fails, the last cached copy is used, then a built-in table. Set `claudeTerminal.usage.pricingUrl` to another snapshot, or leave it empty to stay offline. `claudeTerminal.usage.customPricing` overrides both.
 
 ## Precise mode
 
@@ -43,6 +43,8 @@ Run **Claude Terminal: Enable Precise Alerts**. This adds `SessionStart`, `UserP
 - Your other settings and hooks are kept. The file is updated atomically, a timestamped backup is saved, and symlinked dotfiles are written through.
 - Each hook writes one small file to `~/.claude/claude-terminal-events/`. Files older than an hour are deleted automatically. Nothing leaves your machine.
 - To undo it, run **Remove Claude Code Hooks**. Uninstalling the extension removes the hooks too.
+- Background work: when Claude only answers an event from a background task (a Monitor or a background command, delivered as `<task-notification>`) and tasks are still running, there is no *finished* alert. Claude will wake up again on the next event. Turns you start yourself always alert. Turn on `claudeTerminal.notification.alertOnBackgroundTurns` to be alerted for these turns too.
+- With hooks working, real permission prompts arrive as `Notification` events, so the timing-based guess (used without hooks) is switched off for that session. A long command that auto mode approved won't ring as "needs your input".
 - `~/.claude` is shared by VS Code, Insiders, Cursor and other editors. If you use this extension in more than one of them, uninstalling it from one also removes the hooks for the others. Run **Enable Precise Alerts** again there.
 - Without precise mode, sessions started from this extension are still linked to their terminal exactly, because they launch with `claude --session-id <uuid>`. If your `terminal.command` is a wrapper that doesn't accept Claude Code flags, turn off `claudeTerminal.terminal.assignSessionId`.
 

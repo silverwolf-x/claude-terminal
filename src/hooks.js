@@ -96,4 +96,14 @@ function parseHookLine(line) {
   return null;
 }
 
-module.exports = { HOOK_MARKER, HOOK_EVENTS, hookCommand, hooksStatus, addHooks, removeHooks, parseHookLine, isOurs };
+/**
+ * Background tasks (Monitors, background shells) still running when a Stop hook fired. Newer Claude
+ * Code versions list them in `background_tasks`; each one may wake Claude up again with a
+ * `<task-notification>` turn, so a stop with running tasks is not necessarily the end of the work.
+ */
+function runningBackgroundTasks(ev) {
+  const list = Array.isArray(ev?.background_tasks) ? ev.background_tasks : [];
+  return list.filter((t) => t && (t.status === undefined || t.status === 'running' || t.status === 'pending')).length;
+}
+
+module.exports = { HOOK_MARKER, HOOK_EVENTS, hookCommand, hooksStatus, addHooks, removeHooks, parseHookLine, isOurs, runningBackgroundTasks };

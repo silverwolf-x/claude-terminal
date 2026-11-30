@@ -25,6 +25,8 @@ const SETTINGS_FILE = path.join(CLAUDE_DIR, 'settings.json');
 const EVENTS_DIR = path.join(CLAUDE_DIR, hooks.HOOK_MARKER);
 const CLAIMS_DIR = path.join(CLAUDE_DIR, 'claude-terminal-state', 'claims');
 const FOCUS_FILE = path.join(CLAUDE_DIR, 'claude-terminal-state', 'focus');
+/** Downloaded price table, shared by all windows (removed on uninstall with the rest of the state dir). */
+const PRICES_FILE = path.join(CLAUDE_DIR, 'claude-terminal-state', 'prices.json');
 const TERMINAL_NAME = 'Claude';
 const ENV_TID = 'CLAUDE_TERMINAL_ID';
 const ENV_SID = 'CLAUDE_TERMINAL_SESSION';
@@ -379,6 +381,22 @@ function alreadyAlerted(sessionId, kind, sinceMs) {
 }
 
 /**
+ * A turn that only answered automatic task notifications (background Monitor/shell events) while
+ * background work is still running is an intermediate update, not Claude finishing: it will be
+ * woken up again by the next event. Records it like an alert so the transcript fallback stays quiet.
+ * @returns {boolean} true when the done alert was skipped
+ */
+function skipBackgroundTurn(s, runningTasks) {
+  if (cfg('notification.alertOnBackgroundTurns')) return false;
+  lastAlert.set(s.id, { kind: 'done', at: Date.now() });
+  clearMapTimer(fallbackTimers, `${s.id}:done`);
+  s.status = 'running';
+  s.updatedAt = Date.now();
+  out.info(`Skip done alert: automatic turn (background task event)${runningTasks ? `, ${runningTasks} background task(s) still running` : ''}`);
+  return true;
+}
+
+/**
  * @param {'done'|'attention'} kind
  * @param {string} sessionId
  * @param {{message?: string, durationMs?: number, project?: string, dedupKey?: string, foreign?: boolean}} info
@@ -624,6 +642,7 @@ function checkTranscript(file) {
       if (pending.has(s.id) && a.lastAt > pending.get(s.id).at) acknowledge(s.id);
       break;
     case 'done':
+      if (a.backgroundRunning && fresh && !hookedSessions.has(s.id) && skipBackgroundTurn(s, 0)) break;
       if (s.status !== 'attention') s.status = 'done';
       if (!fresh) break;
       transcriptAlert('done', s, a.lastAt, { message: a.message, durationMs: a.lastPromptAt ? a.lastAt - a.lastPromptAt : undefined, project, dedupKey: `${dedupKey}:done` });
@@ -635,6 +654,9 @@ function checkTranscript(file) {
     case 'tool': {
       s.status = 'running';
       if (!fresh || permTimers.has(file) || !cfg('notification.detectPermissionPrompts')) break;
+      // Working hooks report real permission prompts (Notification/permission_prompt); a timing guess
+      // would only add false alarms — e.g. a long auto-approved command in auto mode.
+      if (hookedSessions.has(s.id)) break;
       const ctxPerm = { mode: a.permissionMode, rules: permissions.loadRules(a.cwd), cwd: a.cwd };
       const verdict = permissions.classifyAll(a.toolBlocks, ctxPerm);
       out.debug(`Tool call → ${verdict}`);
@@ -996,18 +1018,29 @@ function handleHookEvent(tid, ev, eventKey = '') {
 
   switch (ev.hook_event_name) {
     case 'SessionStart':
+      s.turnOpen = false;
       s.status = 'idle';
       s.updatedAt = Date.now();
       break;
-    case 'UserPromptSubmit':
+    case 'UserPromptSubmit': {
+      const auto = transcript.isAutoPromptText(ev.prompt);
+      if (!s.turnOpen) { s.turnOpen = true; s.turnHuman = false; s.turnAuto = false; }
+      if (auto) s.turnAuto = true; else s.turnHuman = true;
       s.status = 'running';
       s.promptAt = Date.now();
       s.updatedAt = Date.now();
-      if (ev.prompt && !s.title) s.title = util.summarize(ev.prompt, 70);
+      if (ev.prompt && !auto && !s.title) s.title = util.summarize(ev.prompt, 70);
       acknowledge(s.id);
       break;
+    }
     case 'Stop': {
       if (ev.stop_hook_active) break;
+      const autoTurn = !!s.turnAuto && !s.turnHuman;
+      s.turnOpen = false;
+      // Older Claude Code versions don't send background_tasks: then judge from the notification itself
+      const running = Array.isArray(ev.background_tasks) ? hooks.runningBackgroundTasks(ev)
+        : (autoTurn && s.file && transcript.analyze(transcript.readRecent(s.file)).backgroundRunning ? 1 : 0);
+      if (autoTurn && running > 0 && skipBackgroundTurn(s, running)) break;
       // Transcript detection may already have reported this turn (e.g. window opened mid-session)
       if (alreadyAlerted(s.id, 'done', Math.max(Date.now() - 15000, s.promptAt || 0, s.activityAt || 0))) break;
       let message = '';
@@ -1085,7 +1118,7 @@ async function maybeOnboard() {
 function activate(context) {
   ctx = context;
   out = vscode.window.createOutputChannel('Claude Terminal', { log: true });
-  usage = new UsageStatus(PROJECTS_DIR, cfg, out);
+  usage = new UsageStatus(PROJECTS_DIR, cfg, out, PRICES_FILE);
   pushService = new PushService(context, cfg, out, { muted: pushMuted, userAtVsCode });
 
   bellItem = vscode.window.createStatusBarItem('claudeTerminal.bell', vscode.StatusBarAlignment.Right, 1000);

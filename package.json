@@ -433,6 +433,11 @@
 						"pattern": "^(\\s*|\\d{1,2}:\\d{2}\\s*-\\s*\\d{1,2}:\\d{2})$",
 						"markdownDescription": "Mute sounds and desktop alerts during these hours, e.g. `22:00-08:00`. Leave empty to disable."
 					},
+					"claudeTerminal.notification.alertOnBackgroundTurns": {
+						"type": "boolean",
+						"default": false,
+						"markdownDescription": "Also alert when Claude ends a turn that only answered a background task event (a Monitor or background command reporting progress, `<task-notification>`) while background tasks are still running. Off by default: Claude will be woken up again by the next event, so these are progress updates, not a finish. Turns you started yourself always alert."
+					},
 					"claudeTerminal.notification.detectPermissionPrompts": {
 						"type": "boolean",
 						"default": true,
@@ -621,7 +626,7 @@
 					"claudeTerminal.usage.showCost": {
 						"type": "boolean",
 						"default": true,
-						"description": "Show an estimated cost at public API list prices (unknown models are not priced)."
+						"description": "Show an estimated cost at public API list prices, refreshed daily from usage.pricingUrl (unknown models are not priced)."
 					},
 					"claudeTerminal.usage.customPricing": {
 						"type": "object",
@@ -641,7 +646,12 @@
 								"output"
 							]
 						},
-						"markdownDescription": "USD per million tokens for models, matched by substring of the model id, e.g. `{\"my-model\": {\"input\": 3, \"output\": 15}}`. Overrides built-in prices."
+						"markdownDescription": "USD per million tokens for models, matched by substring of the model id, e.g. `{\"my-model\": {\"input\": 3, \"output\": 15}}`. Overrides live and built-in prices."
+					},
+					"claudeTerminal.usage.pricingUrl": {
+						"type": "string",
+						"default": "https://raw.githubusercontent.com/BerriAI/litellm/main/model_prices_and_context_window.json",
+						"markdownDescription": "Public price snapshot for the cost estimate (LiteLLM `model_prices_and_context_window.json` format). Downloaded at most once a day and cached; if it can't be reached, the last cached copy is used, then the built-in table. Leave empty to never download and use built-in prices only."
 					}
 				}
 			}

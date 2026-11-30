@@ -75,15 +75,37 @@ function extractText(e) {
   return contentBlocks(e).filter((b) => b.type === 'text').map((b) => b.text).join(' ');
 }
 
-/** A prompt typed by the human (not a tool result, not injected meta content). */
-function isRealPrompt(e) {
+/**
+ * Text Claude Code injects as a user turn on its own, e.g. a background task finishing or a
+ * Monitor emitting an event (`<task-notification>…`). Such turns are not the human talking.
+ */
+function isAutoPromptText(text) {
+  return /^\s*<task-notification>/.test(String(text || ''));
+}
+
+/** `<task-notification>` for a task that is still alive (a Monitor event, not a final status). */
+function isOngoingTaskNotification(text) {
+  return isAutoPromptText(text) && !/<status>\s*(completed|failed|killed|stopped)\s*<\/status>/i.test(text);
+}
+
+/** A user turn: typed by the human or injected automatically — not a tool result or meta content. */
+function isPromptEntry(e) {
   if (!isConversation(e) || e.type !== 'user' || e.isMeta) return false;
-  const blocks = contentBlocks(e);
-  if (blocks.some((b) => b.type === 'tool_result')) return false;
+  if (contentBlocks(e).some((b) => b.type === 'tool_result')) return false;
   const text = extractText(e).trim();
   if (!text) return false;
   if (text.startsWith('<local-command') || text.startsWith('[Request interrupted')) return false;
   return true;
+}
+
+function isAutoPrompt(e) {
+  const kind = e?.origin?.kind;
+  return (!!kind && kind !== 'human') || isAutoPromptText(extractText(e));
+}
+
+/** A prompt typed by the human (not a tool result, not injected meta content, not a task notification). */
+function isRealPrompt(e) {
+  return isPromptEntry(e) && !isAutoPrompt(e);
 }
 
 function promptTitle(e) {
@@ -120,6 +142,11 @@ function analyze(entries) {
   let gitBranch = null;
   let title = null;
   let entrypoint = null;
+  // Who started the current turn: the human, or only automatic task notifications?
+  let turnClosed = true;
+  let turnHuman = false;
+  let turnAuto = false;
+  let autoOngoing = false;
 
   for (const e of entries) {
     if (e.sessionId) sessionId = e.sessionId;
@@ -131,6 +158,12 @@ function analyze(entries) {
     if (isConversation(e)) {
       last = e;
       if (isRealPrompt(e)) lastPrompt = e;
+      if (isPromptEntry(e)) {
+        if (turnClosed) { turnHuman = false; turnAuto = false; autoOngoing = false; turnClosed = false; }
+        if (isAutoPrompt(e)) { turnAuto = true; autoOngoing = isOngoingTaskNotification(extractText(e)); } else turnHuman = true;
+      } else if (e.type === 'assistant' && e.message.stop_reason === 'end_turn') {
+        turnClosed = true;
+      }
     }
   }
 
@@ -140,6 +173,10 @@ function analyze(entries) {
     nonInteractive: /^sdk/i.test(entrypoint || ''),
     last, lastPromptAt: ts(lastPrompt), lastPromptText: lastPrompt ? promptTitle(lastPrompt) : '',
     lastAt: ts(last), status: 'unknown', message: '', toolBlocks: [],
+    /** the current turn was started only by automatic task notifications, not by the human */
+    autoTurn: turnAuto && !turnHuman,
+    /** …and the last of them came from a task that is still running (e.g. a Monitor) */
+    backgroundRunning: turnAuto && !turnHuman && autoOngoing,
   };
   if (!last) return res;
 
@@ -202,5 +239,5 @@ function sessionTitle(file) {
 
 module.exports = {
   ASK_TOOLS, readTail, readRecent, readHead, analyze, sessionTitle, extractText,
-  isRealPrompt, describeTool, isConversation, parseLines,
+  isRealPrompt, isAutoPromptText, describeTool, isConversation, parseLines,
 };
