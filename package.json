@@ -3,7 +3,7 @@
 	"displayName": "Claude Terminal",
 	"publisher": "cjnoname",
 	"description": "Run Claude Code CLI in the editor with one shortcut. Get sound, desktop and phone alerts when Claude finishes or waits for your input, from Claude Code hooks. Session list and usage stats included.",
-	"version": "12.0.10",
+	"version": "12.0.11",
 	"icon": "icon.png",
 	"license": "MIT",
 	"repository": {
@@ -410,7 +410,7 @@
 					"claudeTerminal.notification.showBell": {
 						"type": "boolean",
 						"default": true,
-						"description": "Status bar indicator until you return to Claude. Click it to jump to the right session."
+						"description": "Show pending alerts until you return to Claude: the status bar item (click it to jump to the right session), the count on the activity bar icon and the ● in the session list."
 					},
 					"claudeTerminal.notification.showMessage": {
 						"type": "boolean",

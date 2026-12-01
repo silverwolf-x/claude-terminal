@@ -1,5 +1,14 @@
 # Changelog
 
+## 12.0.11
+- **Fixed: "Claude finished" stayed in the status bar after turning finish alerts off,** and clicking it opened a *"would run it twice"* dialog whose *Cancel* left everything as it was. Turning `notification.onDone` / `onAttention` off now clears what is already showing (status bar, badge, phone push, repeat sound), and a cancelled dialog clears the alert it came from.
+- **Only the window that runs a session shows its alert.** Another window with the same folder open no longer shows a bell that could only lead to that dialog.
+- **"Needs input" no longer outlives the wait.** Approving a permission clears the alert as soon as Claude carries on (seen from the transcript, as Claude Code has no hook for it), and a finished turn always ends it, even when the finished alert itself is skipped (turned off, shorter than `minDurationSeconds`, or you were looking).
+- **The resume warning says where the session runs** (another VS Code window, a terminal Claude Terminal didn't start, or a terminal this window hasn't recognised yet), and it stops once Claude exits there: the new `SessionEnd` hook reports that. Existing installs show as outdated; click the status bar item to update. Several Claude terminals revived at once are no longer taken for another window's.
+- `notification.showBell` off now also hides the activity bar count and the ● in the session list.
+- Windows: a notification is withdrawn from Action Center once its alert is handled, and clicking an old one only brings VS Code forward instead of resuming a closed session. A toast stays silent only when the extension actually plays its own sound (not at volume 0).
+- A closed terminal no longer leaves its session marked *Needs input*.
+
 ## 12.0.10
 - **Fixed: after *Reload Window*, jumping to a session opened a second copy** (`claude --resume`) instead of the terminal it was running in, and its alerts were treated as coming from another window. VS Code revives terminals without the environment that identified them; the extension now also remembers each terminal's shell process id and recognises revived terminals by it. Terminals started by an older version are recognised from their first hook event.
 - Jumping to a session that last ran in a terminal this window does not own asks before resuming it here.
