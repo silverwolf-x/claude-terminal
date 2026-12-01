@@ -31,6 +31,8 @@ class Alerts {
     this.lastSound = { at: 0, kind: '' };
     this.repeatTimer = null;
     this.hookState = 'none';
+    /** Sessions with a Windows toast still in Action Center (withdrawn once the alert is handled). */
+    this.toasts = new Set();
 
     this.bell = vscode.window.createStatusBarItem('claudeTerminal.bell', vscode.StatusBarAlignment.Right, 1000);
     this.bell.name = 'Claude Alerts';
@@ -44,16 +46,24 @@ class Alerts {
    * Desktop notification, one per session (a newer one replaces it). On Windows it is sent as VS Code
    * itself and a click focuses this very window and opens the session (see core/desktopNotify).
    * @param {string|undefined} sid undefined: a test alert, a click just brings the window forward
+   * @param {boolean} silent the extension already played its own sound for this alert
    */
-  notifyDesktop(sid, title, body) {
+  notifyDesktop(sid, title, body, silent) {
     const launchUri = desktopNotify.openUri({
       scheme: vscode.env.uriScheme, extensionId: this.ctx.extension.id, sessionId: sid,
       windowId: desktopNotify.windowIdFromLogPath(this.ctx.logUri?.fsPath),
     });
     const cmd = desktopNotify.notifyCommand(process.platform, {
-      title, body, launchUri, tag: sid || 'test', aumid: this.appUserModelId(), silent: !!this.cfg('sound.enabled'),
+      title, body, launchUri, tag: sid || 'test', aumid: this.appUserModelId(), silent: !!silent,
     });
     this.run(cmd, 'Desktop notification');
+    if (sid && process.platform === 'win32') this.toasts.add(sid);
+  }
+
+  /** The alert was handled: take its toast out of Action Center, so a late click can't act on it. */
+  withdrawDesktop(sid) {
+    if (!this.toasts.delete(sid)) return;
+    this.run(desktopNotify.removeCommand(process.platform, { tag: sid, aumid: this.appUserModelId() }), 'Withdraw notification');
   }
 
   /** VS Code's Windows identity (product.json `win32AppUserModelId`), so the toast shows as VS Code. */
@@ -70,18 +80,22 @@ class Alerts {
   isQuiet() { return this.isDnd() || util.inQuietHours(this.cfg('notification.quietHours')); }
   pushMuted() { return this.isDnd() || (this.cfg('push.respectQuietHours') && util.inQuietHours(this.cfg('notification.quietHours'))); }
 
+  /** @returns {boolean} a sound is playing (false: muted by volume 0 or within the gap of the last one) */
   playSound(kind, force = false) {
     const now = Date.now();
     // Within the gap only an 'attention' sound may interrupt a 'done' sound, never the other way round.
-    if (!force && now - this.lastSound.at < MIN_SOUND_GAP_MS && !(kind === 'attention' && this.lastSound.kind !== 'attention')) return;
+    if (!force && now - this.lastSound.at < MIN_SOUND_GAP_MS && !(kind === 'attention' && this.lastSound.kind !== 'attention')) return false;
     this.lastSound = { at: now, kind };
     const volume = Math.max(0, Math.min(100, Number(this.cfg('sound.volume')) || 0)) / 100;
-    if (volume === 0) return;
+    if (volume === 0) return false;
     const custom = this.cfg(`sound.${kind}.customFile`);
     const file = custom && fs.existsSync(custom) ? custom : undefined;
     if (custom && !file) this.log.warn(`Custom ${kind} sound not found; using default`);
     this.run(sound.buildPlayCommand({ platform: process.platform, kind, file, name: this.cfg(`sound.${kind}.name`), volume }), 'Sound');
+    return true;
   }
+
+  enabled(kind) { return !!this.cfg(kind === 'done' ? 'notification.onDone' : 'notification.onAttention'); }
 
   /**
    * @param {'done'|'attention'} kind
@@ -99,7 +113,7 @@ class Alerts {
       s.updatedAt = now;
     }
     this.onChange();
-    if (!this.cfg(kind === 'done' ? 'notification.onDone' : 'notification.onAttention')) return;
+    if (!this.enabled(kind)) return;
     const minSecs = Number(this.cfg('notification.minDurationSeconds')) || 0;
     if (kind === 'done' && minSecs > 0 && info.durationMs !== undefined && info.durationMs < minSecs * 1000) {
       this.log.info(`Skip done alert: task took ${util.formatDuration(info.durationMs)} (< ${minSecs}s)`);
@@ -129,20 +143,22 @@ class Alerts {
       ? `Claude finished${project ? ` · ${project}` : ''}${duration ? ` (${duration})` : ''}`
       : `Claude needs your input${project ? ` · ${project}` : ''}`;
     const message = info.message || (kind === 'done' ? 'Task complete' : 'Waiting for you');
+    this.log.info(`Alert: ${kind}${project ? ` · ${project}` : ''}${owner ? '' : ' (handled by another window)'}`);
+    // Only the window that speaks for the alert keeps it: a bell here for a session another window
+    // runs would lead nowhere (no terminal to show, and resuming would run the session twice).
+    if (!owner) return;
     this.pending.set(sid, { kind, message, at: now, project });
     this.updateBell();
-    this.log.info(`Alert: ${kind}${project ? ` · ${project}` : ''}${owner ? '' : ' (handled by another window)'}`);
-    if (!owner) return;
 
     if (!this.isQuiet()) {
-      if (this.cfg('sound.enabled')) this.playSound(kind);
+      const played = !!this.cfg('sound.enabled') && this.playSound(kind);
       if (this.cfg('sound.speak')) {
         const phrase = `${kind === 'done' ? 'Claude finished' : 'Claude needs your input'}${project ? ' in ' + project : ''}`;
         setTimeout(() => this.run(sound.buildSpeakCommand(process.platform, phrase), 'Speech'), 600);
       }
       if (this.cfg('notification.systemNotification') && !vscode.window.state.focused) {
         const body = this.cfg('notification.showDetails') ? message : (kind === 'done' ? 'Task complete' : 'Waiting for you');
-        this.notifyDesktop(sid, title, body);
+        this.notifyDesktop(sid, title, body, played);
       }
       if (this.cfg('notification.showMessage')) {
         const show = kind === 'attention' ? vscode.window.showWarningMessage : vscode.window.showInformationMessage;
@@ -194,6 +210,7 @@ class Alerts {
       this.push.cancel(sid);
       this.updateBell();
     }
+    this.withdrawDesktop(sid);
     this.onChange();
     if (![...this.pending.values()].some((p) => p.kind === 'attention')) clearTimeout(this.repeatTimer);
   }
@@ -212,6 +229,18 @@ class Alerts {
   clear() {
     for (const sid of new Set([...this.holdTimers.keys(), ...this.pending.keys()])) this.acknowledge(sid);
   }
+
+  /** Settings changed: drop alerts of a kind that was just turned off (bell, push, repeat, holds). */
+  applySettings() {
+    for (const [sid, p] of [...this.pending]) if (!this.enabled(p.kind)) this.acknowledge(sid);
+    if (!this.enabled('done')) for (const sid of [...this.holdTimers.keys()]) this.cancelHold(sid);
+    if (!(Number(this.cfg('sound.repeatAttentionSeconds')) > 0)) clearTimeout(this.repeatTimer);
+    this.updateBell();
+    this.onChange();
+  }
+
+  /** Alerts are shown (bell, badge, ● in the list) — `notification.showBell`. */
+  showsPending(sid) { return !!this.cfg('notification.showBell') && this.pending.has(sid); }
 
   /** Pending alerts, most urgent first. */
   queue() {
@@ -233,7 +262,8 @@ class Alerts {
   updateBell() {
     const items = [...this.pending.values()];
     const attention = items.filter((p) => p.kind === 'attention').length;
-    if (!items.length || !this.cfg('notification.showBell')) {
+    const show = !!this.cfg('notification.showBell');
+    if (!items.length || !show) {
       this.bell.hide();
     } else {
       this.bell.text = attention
@@ -253,7 +283,7 @@ class Alerts {
       this.bell.show();
     }
     if (this.treeView) {
-      this.treeView.badge = items.length ? { value: items.length, tooltip: attention ? `${attention} waiting for input` : `${items.length} finished` } : undefined;
+      this.treeView.badge = items.length && show ? { value: items.length, tooltip: attention ? `${attention} waiting for input` : `${items.length} finished` } : undefined;
     }
   }
 

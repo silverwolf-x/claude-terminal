@@ -37,6 +37,9 @@ function parseOpenUri(uri) {
   return new URLSearchParams(uri.query || '').get('session') || '';
 }
 
+/** Windows toast tag (one notification per session): at most 64 safe characters. */
+const toastTag = (t) => String(t || 'alert').replace(/[^\w.-]/g, '').slice(0, 64) || 'alert';
+
 const xmlEsc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
 /**
@@ -58,7 +61,7 @@ function toastXml({ title, body, launchUri, silent }) {
  */
 function notifyCommand(platform, n) {
   if (platform === 'win32') {
-    const tag = String(n.tag || 'alert').replace(/[^\w.-]/g, '').slice(0, 64) || 'alert';
+    const tag = toastTag(n.tag);
     return psEncoded([
       '[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] > $null',
       '[Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType = WindowsRuntime] > $null',
@@ -77,4 +80,19 @@ function notifyCommand(platform, n) {
   return `notify-send -a 'Claude Terminal' -- ${shQuote(n.title)} ${shQuote(n.body)} 2>/dev/null || true`;
 }
 
-module.exports = { GROUP, POWERSHELL_AUMID, windowIdFromLogPath, openUri, parseOpenUri, toastXml, notifyCommand };
+/**
+ * Shell command that takes a session's notification out of the notification centre, or null where
+ * that is not possible (macOS `display notification` and notify-send can't be withdrawn).
+ * @param {string} platform process.platform
+ * @param {{tag: string, aumid?: string}} n same tag and app id the notification was shown with
+ */
+function removeCommand(platform, n) {
+  if (platform !== 'win32') return null;
+  const tag = toastTag(n.tag);
+  return psEncoded([
+    '[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] > $null',
+    `[Windows.UI.Notifications.ToastNotificationManager]::History.Remove(${psQuote(tag)}, ${psQuote(GROUP)}, ${psQuote(n.aumid || POWERSHELL_AUMID)})`,
+  ].join('; '));
+}
+
+module.exports = { GROUP, POWERSHELL_AUMID, windowIdFromLogPath, openUri, parseOpenUri, toastXml, notifyCommand, removeCommand };

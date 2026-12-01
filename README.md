@@ -43,7 +43,7 @@ While a Claude session is working (from your prompt until Claude finishes, inclu
 
 ## Alerts
 
-Alerts need Claude Code hooks. On first start the extension offers to install them, and until you do, the status bar shows **Claude alerts off**; click it to install. You can also run **Claude Terminal: Enable Alerts (Install Claude Code Hooks)**. This adds `SessionStart`, `UserPromptSubmit`, `Notification` and `Stop` hooks to `~/.claude/settings.json`. It also adds `PreToolUse` / `PostToolUse` hooks, scoped to `AskUserQuestion` and `ExitPlanMode` only, so ordinary tool calls never run a hook.
+Alerts need Claude Code hooks. On first start the extension offers to install them, and until you do, the status bar shows **Claude alerts off**; click it to install. You can also run **Claude Terminal: Enable Alerts (Install Claude Code Hooks)**. This adds `SessionStart`, `UserPromptSubmit`, `Notification`, `Stop` and `SessionEnd` hooks to `~/.claude/settings.json`. It also adds `PreToolUse` / `PostToolUse` hooks, scoped to `AskUserQuestion` and `ExitPlanMode` only, so ordinary tool calls never run a hook.
 
 - Your other settings and hooks are kept. The file is updated atomically, a timestamped backup is saved, and symlinked dotfiles are written through.
 - Each hook writes one small file to `~/.claude/claude-terminal-events/`. Files older than an hour are deleted automatically. Nothing leaves your machine.

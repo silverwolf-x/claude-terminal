@@ -16,6 +16,7 @@ const HOOK_SPECS = [
   { event: 'UserPromptSubmit' },
   { event: 'Notification' },
   { event: 'Stop' },
+  { event: 'SessionEnd' },
   { event: 'PreToolUse', matcher: ASK_MATCHER },
   { event: 'PostToolUse', matcher: ASK_MATCHER },
 ];

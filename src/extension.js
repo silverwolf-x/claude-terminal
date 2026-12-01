@@ -39,6 +39,11 @@ const TICK_MS = 30 * 1000;
 const SLOW_TICKS = 10; // every 5 minutes: prune, claim GC, usage refresh even without hook activity
 const FOCUS_STAMP_MS = 10 * 1000;
 const CHILD_TTL_MS = 3600 * 1000;
+/** A session last seen running outside this window counts as possibly still running there this long. */
+const ELSEWHERE_TTL_MS = 6 * 3600 * 1000;
+/** No hook reports an approved permission; the transcript growing after the prompt does. */
+const PERMISSION_POLL_MS = 2000;
+const PERMISSION_GRACE_MS = 1500;
 
 /** @type {vscode.ExtensionContext} */ let ctx;
 /** @type {vscode.LogOutputChannel} */ let out;
@@ -131,7 +136,12 @@ function onHookEvent(tid, ev, key) {
     && terminals.adoptOrphan(tid, ev.cwd)) out.info('Recognised a reopened Claude terminal from its hook events');
   const s = sessions.ensure(ev.session_id, { cwd: ev.cwd, file: ev.transcript_path });
   const ours = !!tid && terminals.has(tid);
-  if (tid && !ours) s.elsewhereAt = Date.now(); // running in a terminal this window doesn't own
+  // An unknown terminal id while Claude terminals here are still unidentified (several revived at
+  // once) may well be one of ours: neither hand it to another window nor stay silent.
+  const maybeOurs = !!tid && !ours && terminals.orphans().length > 0
+    && !!vscode.workspace.workspaceFolders?.some((f) => util.isPathInside(ev.cwd || '', f.uri.fsPath));
+  if (ours) s.elsewhereAt = s.elsewhere = undefined;
+  else { s.elsewhereAt = Date.now(); s.elsewhere = maybeOurs ? 'unknown' : tid ? 'window' : 'outside'; }
   if (ours && s.terminalId !== tid) {
     const verdict = classifyOtherSession(tid, s, ev);
     if (verdict === 'nested') {
@@ -150,8 +160,12 @@ function onHookEvent(tid, ev, key) {
   if (fx.title && !s.title) s.title = fx.title;
   if (fx.ack) alerts.acknowledge(s.id);
   if (fx.status) { s.status = fx.status; s.updatedAt = now; }
+  if (fx.ended) { // Claude exited: nothing runs the session now, so resuming it is safe anywhere
+    s.elsewhereAt = s.elsewhere = undefined;
+    if (ours) terminals.unbind(s.id);
+  }
   // Started in a Claude terminal of another VS Code window: that window makes the noise.
-  const route = { project, dedupKey: `hook:${key}`, foreign: !!tid && !ours };
+  const route = { project, dedupKey: `hook:${key}`, foreign: !!tid && !ours && !maybeOurs };
   if (fx.alert) alerts.raise(fx.alert.kind, s.id, { ...fx.alert, ...route });
   if (fx.hold) alerts.hold(s.id, { ...fx.hold, ...route });
   refreshTree();
@@ -269,6 +283,24 @@ function pruneOutOfScope() {
   for (const s of [...sessions.values()]) if (!isInScope(s.cwd, s.terminalId)) forgetSession(s.id);
 }
 
+/**
+ * Claude Code has no hook for an answered permission prompt, so its alert would stay up for the
+ * whole turn. Claude writes the tool's result (or the refusal) to the transcript once the user
+ * answers: a transcript that grew after the prompt means the user responded.
+ */
+function checkPermissionsAnswered() {
+  for (const s of sessions.values()) {
+    if (s.turn.waiting !== 'permission' || !s.file) continue;
+    let mtime;
+    try { mtime = fs.statSync(s.file).mtimeMs; } catch { continue; }
+    if (mtime <= (s.turn.waitingAt || 0) + PERMISSION_GRACE_MS) continue;
+    out.info('Permission answered: the transcript moved on');
+    s.turn.waiting = undefined;
+    if (s.status === 'attention') { s.status = 'running'; s.updatedAt = Date.now(); }
+    alerts.acknowledge(s.id);
+  }
+}
+
 function prune() {
   const keep = (sid) => alerts.pending.has(sid) || alerts.holdTimers.has(sid) || !!terminals.forSession(sid);
   sessions.prune(recentSince(), keep);
@@ -283,18 +315,31 @@ async function openOrFocus() {
   terminals.create();
 }
 
+/** Why resuming a session here might run it twice, or '' when it is safe. */
+function runningElsewhere(s) {
+  if (!s) return '';
+  if (s.elsewhereAt && Date.now() - s.elsewhereAt < ELSEWHERE_TTL_MS) {
+    return s.elsewhere === 'window' ? 'This session is open in a Claude terminal of another VS Code window.'
+      : s.elsewhere === 'outside' ? 'This session was last running in a terminal Claude Terminal did not start (another app, or a plain VS Code terminal).'
+        : 'This session may still be running in a Claude terminal this window has not recognised yet.';
+  }
+  if (Date.now() - s.updatedAt < 2 * 60 * 1000 && (s.status === 'running' || s.status === 'attention')) return 'This session was working moments ago.';
+  return '';
+}
+
 /** Focus the session's terminal, or resume it in a new one. The alert is only cleared once the user gets there. */
 async function openSession(sid) {
   if (!sid) return;
   const t = terminals.forSession(sid);
   if (t) { terminals.show(t); alerts.acknowledge(sid); return; }
   const s = sessions.get(sid);
-  const elsewhere = s?.elsewhereAt && Date.now() - s.elsewhereAt < 6 * 3600 * 1000;
-  if (s && (elsewhere || (Date.now() - s.updatedAt < 2 * 60 * 1000 && (s.status === 'running' || s.status === 'attention')))) {
-    const pick = await vscode.window.showWarningMessage(
-      'This session looks active in another terminal or window. Resuming it here as well would run it twice.',
-      { modal: true }, 'Resume Anyway');
-    if (pick !== 'Resume Anyway') return;
+  const why = runningElsewhere(s);
+  if (why) {
+    const pick = await vscode.window.showWarningMessage(why,
+      { modal: true, detail: 'Resuming it here as well would run the same session twice. Go back to where it runs, or resume here only if that one is closed.' },
+      'Resume Here Anyway');
+    // Seen either way: a cancelled dialog must not leave the alert behind to open it again.
+    if (pick !== 'Resume Here Anyway') { alerts.acknowledge(sid); return; }
   }
   const cwd = s?.cwd && fs.existsSync(s.cwd) ? s.cwd : undefined;
   if (terminals.create({ args: ['--resume', sid], cwd, resumeId: sid })) alerts.acknowledge(sid);
@@ -384,13 +429,15 @@ function activate(context) {
   context.subscriptions.push(vscode.window.registerUriHandler({
     handleUri(uri) {
       const sid = desktopNotify.parseOpenUri(uri);
-      if (sid && (terminals.forSession(sid) || sessions.get(sid))) openSession(sid);
+      // A notification clicked after its alert was handled (or its terminal closed) only brings the
+      // window forward: never resume a session nobody asked for.
+      if (sid && (terminals.forSession(sid) || alerts.pending.has(sid))) openSession(sid);
     },
   }));
 
   tree = new SessionsProvider({
     sessions: sessions.map,
-    isPending: (id) => alerts.pending.has(id),
+    isPending: (id) => alerts.showsPending(id),
     isLive: (id) => !!terminals.forSession(id),
     recentHours: () => Number(cfg('sessions.recentHours')) || 24,
   });
@@ -419,6 +466,7 @@ function activate(context) {
   }, TICK_MS));
   stampFocus();
   intervals.push(setInterval(stampFocus, FOCUS_STAMP_MS));
+  intervals.push(setInterval(checkPermissionsAnswered, PERMISSION_POLL_MS));
 
   const loadSecrets = () => pushService.load().catch((e) => out.error(`Secrets: ${e.message}`));
   loadSecrets();
@@ -474,7 +522,7 @@ function activate(context) {
     }),
     vscode.workspace.onDidChangeConfiguration((e) => {
       if (!e.affectsConfiguration('claudeTerminal')) return;
-      alerts.updateMute(); alerts.updateBell(); usage.update(true); updateKeepAwake();
+      alerts.updateMute(); alerts.applySettings(); usage.update(true); updateKeepAwake();
       if (e.affectsConfiguration('claudeTerminal.notification.scope') || e.affectsConfiguration('claudeTerminal.sessions')) {
         pruneOutOfScope();
         loadRecentSessions().catch(() => {});

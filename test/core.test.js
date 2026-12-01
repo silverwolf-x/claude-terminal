@@ -100,6 +100,9 @@ test('desktop notification: sent as VS Code, one per session, a click opens the 
   assert.ok(script.includes("$t.Tag = 'S1'") && script.includes("$t.Group = 'claude-terminal'"), 'replaces the session\'s previous toast');
   assert.ok(script.includes('<audio silent="true"/>'), 'no second sound');
   assert.ok(script.includes('T &lt;b&gt;') && script.includes("it''s"), 'XML and PowerShell escaping');
+  const removed = Buffer.from(/-EncodedCommand (\S+)/.exec(desktopNotify.removeCommand('win32', { tag: 'S1;x', aumid: 'Microsoft.VisualStudioCode' }))[1], 'base64').toString('utf16le');
+  assert.ok(removed.includes("History.Remove('S1x', 'claude-terminal', 'Microsoft.VisualStudioCode')"), 'withdraws the same tag/group/app it was shown with');
+  assert.strictEqual(desktopNotify.removeCommand('darwin', { tag: 'S1' }), null);
   const fallback = Buffer.from(/-EncodedCommand (\S+)/.exec(desktopNotify.notifyCommand('win32', { title: 'T', body: 'B' }))[1], 'base64').toString('utf16le');
   assert.ok(fallback.includes(desktopNotify.POWERSHELL_AUMID) && !fallback.includes('<audio'));
 });
@@ -463,7 +466,7 @@ const RUNNING = [{ id: 'm1', type: 'monitor', status: 'running' }];
 test('a turn you started ends with a done alert: message from the Stop payload, duration from the prompt', () => {
   const [up, stop] = reduceAll([UP('refactor auth'), STOP()]);
   assert.deepStrictEqual(up, { status: 'running', ack: true, title: 'refactor auth' });
-  assert.deepStrictEqual(stop, { status: 'done', alert: { kind: 'done', message: 'Done. All tests pass.', durationMs: 1000 } });
+  assert.deepStrictEqual(stop, { status: 'done', ack: true, alert: { kind: 'done', message: 'Done. All tests pass.', durationMs: 1000 } });
   assert.deepStrictEqual(hookEvents.reduce({}, STOP({ stop_hook_active: true }), 0), {}, 'a Stop hook continuing the turn is not a finish');
 });
 
@@ -501,6 +504,23 @@ test('needs-input events: permission prompts and questions alert; idle reminders
   assert.deepStrictEqual(hookEvents.reduce({}, { hook_event_name: 'PostToolUse', tool_name: 'AskUserQuestion' }, 0), { status: 'running', ack: true });
   assert.deepStrictEqual(hookEvents.reduce({}, { hook_event_name: 'SessionStart', source: 'startup' }, 0), { status: 'idle', ack: true });
   assert.deepStrictEqual(hookEvents.reduce({}, { hook_event_name: 'Mystery' }, 0), {});
+});
+
+test('a finished turn ends any wait (even when its own alert is skipped); SessionEnd means nothing runs the session', () => {
+  const turn = {};
+  hookEvents.reduce(turn, UP('deploy'), 0);
+  hookEvents.reduce(turn, { hook_event_name: 'Notification', notification_type: 'permission_prompt', message: 'x' }, 5);
+  assert.strictEqual(turn.waiting, 'permission');
+  assert.strictEqual(turn.waitingAt, 5, 'when the prompt appeared: an answer shows up as transcript writes after it');
+  const stop = hookEvents.reduce(turn, STOP(), 9);
+  assert.ok(stop.ack, 'Stop acknowledges the earlier "needs input"');
+  assert.strictEqual(turn.waiting, undefined);
+  assert.ok(reduceAll([UP(note()), STOP({ background_tasks: RUNNING })])[1].ack, 'a held background turn too');
+  const open = {};
+  hookEvents.reduce(open, UP('x'), 0);
+  assert.deepStrictEqual(hookEvents.reduce(open, { hook_event_name: 'SessionEnd', reason: 'prompt_input_exit' }, 1), { status: 'idle', ack: true, ended: true });
+  assert.strictEqual(open.turnOpen, false);
+  assert.strictEqual(hookEvents.reduce({}, { hook_event_name: 'SessionEnd', reason: 'clear' }, 1).ended, false, '/clear: the terminal goes on with a new session');
 });
 
 test('task notification text and background task counting', () => {

@@ -43,6 +43,11 @@ const secretStore = new Map([['push.webhookUrl', 'https://hooks.example/secret']
 class EventEmitter { constructor() { this.l = []; this.event = (f) => { this.l.push(f); return { dispose() {} }; }; } fire(v) { this.l.forEach((f) => f(v)); } }
 const onActiveTerminal = new EventEmitter();
 const onFoldersChanged = new EventEmitter();
+const onConfigChanged = new EventEmitter();
+const changeSettings = (o) => {
+  for (const [k, v] of Object.entries(o)) { if (v === undefined) delete settings[k]; else settings[k] = v; }
+  onConfigChanged.fire({ affectsConfiguration: (s) => s === 'claudeTerminal' || Object.keys(o).some((k) => s === `claudeTerminal.${k}`) });
+};
 let nextAnswer;
 const answer = async (...a) => { calls.messages.push(String(a[0])); const v = nextAnswer; nextAnswer = undefined; return v; };
 const vscode = {
@@ -69,7 +74,7 @@ const vscode = {
     },
     getWorkspaceFolder: () => ({ uri: { fsPath: WS } }),
     asRelativePath: (u) => path.relative(WS, u.fsPath),
-    onDidChangeConfiguration: () => ({ dispose() {} }),
+    onDidChangeConfiguration: onConfigChanged.event,
     onDidChangeWorkspaceFolders: onFoldersChanged.event,
   },
   window: {
@@ -81,7 +86,7 @@ const vscode = {
     tabGroups: { all: [], activeTabGroup: { activeTab: undefined } },
     createOutputChannel: () => ({ info(m) { if (process.env.CT_DEBUG) console.log('[log]', m); }, warn(m) { if (process.env.CT_DEBUG) console.log('[warn]', m); }, error(m) { if (process.env.CT_DEBUG) console.log('[err]', m); }, debug() {}, show() {}, dispose() {} }),
     createStatusBarItem: (id) => (statusItems[id] = { id, visible: false, show() { this.visible = true; }, hide() { this.visible = false; }, dispose() {} }),
-    createTreeView: (_id, { treeDataProvider }) => ({ provider: treeDataProvider, dispose() {} }),
+    createTreeView: (_id, { treeDataProvider }) => (calls.treeView = { provider: treeDataProvider, dispose() {} }),
     createTerminal: (opts) => {
       const t = { name: opts.name, creationOptions: opts, sent: [], sendText(s) { this.sent.push(s); }, show() { vscode.window.activeTerminal = t; onActiveTerminal.fire(t); } };
       terminals.push(t);
@@ -283,6 +288,53 @@ test('end to end', async (t) => {
     assert.ok(!statusItems['claudeTerminal.bell'].visible, 'answering the question acknowledges it');
   });
 
+  await t.test('an approved permission clears its alert once Claude moves on (no hook reports the approval)', async () => {
+    await settle();
+    const f = api.state().sessions.find((s) => s.id === 'S1') && path.join(projDir(WS), 'S1.jsonl');
+    ask(tid1, 'S1', 'deploy again');
+    fireHook(tid1, { hook_event_name: 'Notification', session_id: 'S1', notification_type: 'permission_prompt', message: 'Claude needs your permission to use Bash' });
+    await wait(2500);
+    assert.ok(statusItems['claudeTerminal.bell'].visible, 'no transcript write yet: still waiting');
+    fs.appendFileSync(f, entry('S1', WS, { type: 'user', message: { role: 'user', content: [{ type: 'tool_result', content: 'ok' }] } }) + '\n');
+    await wait(2500);
+    assert.ok(!statusItems['claudeTerminal.bell'].visible, 'the tool ran: the user answered');
+    assert.strictEqual(api.state().sessions.find((s) => s.id === 'S1').status, 'running');
+  });
+
+  await t.test('turning an alert kind off clears what is already showing; a skipped finish still ends "needs input"', async () => {
+    await settle();
+    ask(tid1, 'S1', 'x');
+    stop(tid1, 'S1');
+    await wait(600);
+    assert.ok(statusItems['claudeTerminal.bell'].visible);
+    changeSettings({ 'notification.onDone': false });
+    assert.ok(!statusItems['claudeTerminal.bell'].visible, 'the "Claude finished" left over is gone at once');
+    await settle();
+    ask(tid1, 'S1', 'y');
+    fireHook(tid1, { hook_event_name: 'Notification', session_id: 'S1', notification_type: 'permission_prompt', message: 'perm' });
+    await wait(600);
+    assert.match(statusItems['claudeTerminal.bell'].text, /needs input/);
+    stop(tid1, 'S1');
+    await wait(600);
+    assert.ok(!statusItems['claudeTerminal.bell'].visible, 'no "finished" alert (off), and the turn is over: no "needs input" either');
+    changeSettings({ 'notification.onDone': true });
+  });
+
+  await t.test('showBell off hides every indicator: status bar, activity badge, list marker', async () => {
+    await settle();
+    changeSettings({ 'notification.showBell': false });
+    ask(tid1, 'S1', 'z');
+    stop(tid1, 'S1');
+    await wait(600);
+    assert.ok(!statusItems['claudeTerminal.bell'].visible);
+    assert.strictEqual(calls.treeView.badge, undefined);
+    const item = calls.treeView.provider.getTreeItem(calls.treeView.provider.getChildren().find((s) => s.id === 'S1'));
+    assert.ok(!item.description.includes('●'));
+    changeSettings({ 'notification.showBell': true });
+    assert.strictEqual(calls.treeView.badge.value, 1, 'still pending: back when turned on again');
+    await commands['claude-terminal.clearAlerts']();
+  });
+
   await t.test('sessions outside the workspace are ignored', async () => {
     const before = sounds().length;
     stop('', 'X', { cwd: '/elsewhere' });
@@ -446,14 +498,45 @@ test('end to end', async (t) => {
     await commands['claude-terminal.clearAlerts']();
   });
 
-  await t.test("a hook from another window's terminal: bell only, no sound", async () => {
+  await t.test("a hook from another window's terminal: that window alerts, this one stays out of it", async () => {
     await settle();
     const before = sounds().length;
-    stop('ct-other-window', 'F1');
+    stop('ct-other-window', 'FOREIGN1');
     await wait(1000);
     assert.strictEqual(sounds().length, before);
-    assert.ok(statusItems['claudeTerminal.bell'].visible);
-    await commands['claude-terminal.clearAlerts']();
+    assert.ok(!statusItems['claudeTerminal.bell'].visible, 'no bell that could only lead to a "would run it twice" dialog');
+    const msgs = calls.messages.length;
+    await commands['claude-terminal.openSession']('FOREIGN1');
+    assert.match(calls.messages.at(-1), /another VS Code window/);
+    assert.strictEqual(calls.messages.length, msgs + 1);
+  });
+
+  await t.test('once Claude exits there (SessionEnd), the session resumes here without a warning', async () => {
+    fireHook('ct-other-window', { hook_event_name: 'SessionEnd', session_id: 'FOREIGN1', reason: 'prompt_input_exit' });
+    await wait(600);
+    const msgs = calls.messages.length;
+    const count = terminals.length;
+    await commands['claude-terminal.openSession']('FOREIGN1');
+    assert.strictEqual(calls.messages.length, msgs, 'no dialog');
+    assert.strictEqual(terminals.length, count + 1);
+    assert.match(terminals.at(-1).sent[0], /--resume FOREIGN1/);
+    lookAway();
+  });
+
+  await t.test('several revived terminals at once: an unknown id is not mistaken for another window', async () => {
+    await settle();
+    const mk = (name) => ({ name, creationOptions: {}, sent: [], sendText(s) { this.sent.push(s); }, show() {} });
+    const orphans = [mk('Claude (7)'), mk('Claude (8)')];
+    terminals.push(...orphans);
+    const before = sounds().length;
+    stop('ct-unknown', 'U1');
+    await wait(1500);
+    assert.strictEqual(sounds().length, before + 1, 'alerted here (it may well be ours)');
+    nextAnswer = undefined;
+    await commands['claude-terminal.openSession']('U1');
+    assert.match(calls.messages.at(-1), /not recognised yet/);
+    assert.ok(!statusItems['claudeTerminal.bell'].visible, 'a cancelled dialog does not leave the alert to reopen it');
+    for (const o of orphans) terminals.splice(terminals.indexOf(o), 1);
   });
 
   await t.test('a terminal revived after a reload (no env) is recognised from its hooks; jump never opens a second copy', async () => {
@@ -490,17 +573,17 @@ test('end to end', async (t) => {
     await commands['claude-terminal.clearAlerts']();
   });
 
-  await t.test('cancelling a resume keeps the alert', async () => {
+  await t.test('a session running outside Claude Terminal: the warning says so, and cancelling clears the alert', async () => {
     await settle();
     fireHook('', { hook_event_name: 'PreToolUse', session_id: 'R1', tool_name: 'AskUserQuestion', tool_input: { questions: [{ question: 'Which DB?' }] } });
     await wait(1500);
     assert.ok(statusItems['claudeTerminal.bell'].visible);
     const count = terminals.length;
-    nextAnswer = undefined; // the user dismisses "Resume Anyway"
-    await commands['claude-terminal.openSession']('R1');
-    assert.strictEqual(terminals.length, count);
-    assert.ok(statusItems['claudeTerminal.bell'].visible, 'still pending');
-    await commands['claude-terminal.clearAlerts']();
+    nextAnswer = undefined; // the user dismisses "Resume Here Anyway"
+    await commands['claude-terminal.focusClaude']();
+    assert.match(calls.messages.at(-1), /terminal Claude Terminal did not start/);
+    assert.strictEqual(terminals.length, count, 'not resumed');
+    assert.ok(!statusItems['claudeTerminal.bell'].visible, 'seen: clicking the bell again does not repeat the dialog');
   });
 
   await t.test('2.x hooks count as outdated; removing hooks keeps other settings and turns alerts off', async () => {

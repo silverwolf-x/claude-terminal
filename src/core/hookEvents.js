@@ -32,7 +32,7 @@ function askMessage(ev) {
 }
 
 /**
- * @typedef {{turnOpen?: boolean, turnHuman?: boolean, turnAuto?: boolean, promptAt?: number, humanPromptAt?: number, waiting?: 'ask'|'permission'}} Turn
+ * @typedef {{turnOpen?: boolean, turnHuman?: boolean, turnAuto?: boolean, promptAt?: number, humanPromptAt?: number, waiting?: 'ask'|'permission', waitingAt?: number}} Turn
  *   Per-session turn bookkeeping, mutated by `reduce`.
  * @typedef {{kind: 'done'|'attention', message: string, durationMs?: number}} Alert
  * @typedef {{
@@ -40,10 +40,12 @@ function askMessage(ev) {
  *   alert?: Alert,
  *   hold?: Alert & {running: number},
  *   ack?: boolean,
+ *   ended?: boolean,
  *   title?: string,
  * }} Effect
  *   alert: raise now. hold: a background-task turn ended — raise later unless Claude resumes.
  *   ack: the user (or Claude) moved on — clear this session's pending alert and any hold.
+ *   ended: Claude exited in that terminal (SessionEnd): nothing runs the session any more.
  */
 
 /**
@@ -84,12 +86,20 @@ function reduce(turn, ev, now) {
       const message = summarize(ev.last_assistant_message || '');
       const running = runningBackgroundTasks(ev);
       if (!running) turn.humanPromptAt = undefined; // the work it started is over
+      // ack: whatever the turn was waiting on (a permission, a question) is over, even when the
+      // finished alert itself ends up skipped (turned off, too short, user looking).
       if (autoTurn && running > 0) {
         const since = turn.humanPromptAt || turn.promptAt;
-        return { status: 'running', hold: { kind: 'done', message, running, durationMs: since ? now - since : undefined } };
+        return { status: 'running', ack: true, hold: { kind: 'done', message, running, durationMs: since ? now - since : undefined } };
       }
-      return { status: 'done', alert: { kind: 'done', message, durationMs: turn.promptAt ? now - turn.promptAt : undefined } };
+      return { status: 'done', ack: true, alert: { kind: 'done', message, durationMs: turn.promptAt ? now - turn.promptAt : undefined } };
     }
+
+    case 'SessionEnd':
+      // /clear ends one session and starts the next in the same terminal; anything else: Claude exited.
+      turn.turnOpen = turn.turnAuto = turn.turnHuman = false;
+      turn.waiting = undefined;
+      return { status: 'idle', ack: true, ended: ev.reason !== 'clear' };
 
     case 'Notification': {
       const type = ev.notification_type || '';
@@ -104,6 +114,7 @@ function reduce(turn, ev, now) {
       // The dialog of an AskUserQuestion / ExitPlanMode already alerted: one alert per wait.
       if (turn.waiting === 'ask') return { status: 'attention' };
       turn.waiting = 'permission';
+      turn.waitingAt = now;
       return { status: 'attention', alert: { kind: 'attention', message: summarize(ev.message || 'Claude needs your attention') } };
     }
 

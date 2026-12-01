@@ -54,15 +54,20 @@ class Terminals {
     return true;
   }
 
+  /** Open terminals named like ours ("Claude", "Claude (2)", or renamed "Claude …") we can't identify. */
+  orphans() {
+    return vscode.window.terminals.filter((t) => !this.info.has(t) && /^Claude\b/.test(t.name));
+  }
+
   /**
-   * Last resort for a revived terminal we have no pid for (created by an older version): a hook from
-   * an unknown terminal id, for this window's workspace, while exactly one unrecognised "Claude"
-   * terminal is open here, can only come from that terminal.
+   * Last resort for a revived terminal we have no pid for (created by an older version, or the pid
+   * record expired): a hook from an unknown terminal id, for this window's workspace, while exactly
+   * one unrecognised Claude terminal is open here, can only come from that terminal.
    * @returns {boolean} adopted
    */
   adoptOrphan(tid, cwd) {
     if (!tid || this.byId.has(tid)) return false;
-    const orphans = vscode.window.terminals.filter((t) => !this.info.has(t) && /^Claude( \(\d+\))?$/.test(t.name));
+    const orphans = this.orphans();
     if (orphans.length !== 1) return false;
     this.adopt(orphans[0], tid, cwd);
     return true;
@@ -110,6 +115,17 @@ class Terminals {
     for (const [k, v] of Object.entries(map)) if (v?.tid === tid || !this.byId.has(v?.tid)) delete map[k];
     map[sid] = { tid };
     this.ctx.workspaceState.update(STORE_KEY, map);
+  }
+
+  /** Claude exited in the session's terminal: the terminal (a plain shell now) no longer runs it. */
+  unbind(sid) {
+    const s = this.sessions.get(sid);
+    if (!s?.terminalId) return;
+    const t = this.byId.get(s.terminalId);
+    if (t && this.info.get(t)?.sessionId === sid) this.info.get(t).sessionId = undefined;
+    s.terminalId = undefined;
+    const map = { ...this.ctx.workspaceState.get(STORE_KEY, {}) };
+    if (map[sid]) { delete map[sid]; this.ctx.workspaceState.update(STORE_KEY, map); }
   }
 
   /** Re-apply bindings saved before a window reload, for sessions known again. */
@@ -191,7 +207,11 @@ class Terminals {
       this.byId.delete(info.id);
       this.info.delete(t);
       const s = info.sessionId && this.sessions.get(info.sessionId);
-      if (s) { s.terminalId = undefined; if (s.status === 'running') s.status = 'idle'; }
+      if (s) {
+        s.terminalId = undefined;
+        if (s.status === 'running' || s.status === 'attention') s.status = 'idle';
+        s.turn = {}; // nothing runs it any more: no open turn, no wait
+      }
     }
     if (this.lastActive === t) this.lastActive = null;
     return info;

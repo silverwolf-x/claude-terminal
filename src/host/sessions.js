@@ -12,8 +12,11 @@ const HEAD_READ_CONCURRENCY = 8;
  * @typedef {{
  *   id: string, file?: string, cwd?: string, title?: string, branch?: string,
  *   status: 'idle'|'running'|'done'|'attention', message?: string, updatedAt: number,
- *   terminalId?: string, elsewhereAt?: number, turn: import('../core/hookEvents').Turn,
+ *   terminalId?: string, turn: import('../core/hookEvents').Turn,
+ *   elsewhereAt?: number, elsewhere?: 'window'|'outside'|'unknown',
  * }} Session
+ *   elsewhere(At): the last hook event came from outside this window — another window's Claude
+ *   terminal, a terminal Claude Terminal did not start, or an unidentified (probably revived) one here.
  */
 
 class SessionStore {
