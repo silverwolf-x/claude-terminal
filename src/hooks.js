@@ -54,11 +54,19 @@ function findGitBash({ env = process.env, settingsEnv = {}, exists }) {
  * stays valid, and it deletes event files older than an hour itself, so nothing piles up even
  * if the extension is disabled or uninstalled.
  *
- * Windows with Git Bash (`opts.gitBash`): Claude Code runs hook commands through Git Bash, so the shell
- * command (~0.15 s) replaces PowerShell (~1.3 s, nearly all of it powershell.exe starting). It is rooted
+ * Windows with Git Bash (`opts.gitBash`): Claude Code runs hook commands through Git Bash, so a shell
+ * command (~0.06 s, see below) replaces PowerShell (~1.3 s, nearly all of it powershell.exe starting). It is rooted
  * at %USERPROFILE%, which is what the extension watches (os.homedir()): Git Bash's $HOME may be
  * elsewhere (a HOME variable, or HOMEDRIVE/HOMEPATH on a network share). $HOME is only the fallback
  * for a settings.json synced to a machine without USERPROFILE.
+ *
+ * In Git Bash every external program is a slow MSYS fork (~15 ms), so that form uses bash builtins
+ * where it can: `$RANDOM` / `$EPOCHREALTIME` instead of `date` + `od | tr`, the `mkdir` only when the
+ * directory is missing, and no `find` cleanup: the extension's events watcher deletes old files
+ * (gc every 5 minutes), so with the extension uninstalled the directory is no longer pruned on
+ * Windows. Measured: ~58 ms per event instead of ~170 ms. `tr` stays: the `read` builtin reads a pipe byte by byte (131 ms for a
+ * 72 KB Stop payload). Microsecond file names also keep same-second events apart. macOS/Linux keep
+ * the POSIX form: their /bin/sh may have neither `$RANDOM` nor `$EPOCHREALTIME`.
  * @param {string} platform
  * @param {HookOptions} [opts]
  */
@@ -75,7 +83,16 @@ function hookCommand(platform, opts = {}) {
       'Move-Item -Force "$f.tmp" "$f.json"',
     ].join('\n'));
   }
-  const home = platform === 'win32' ? '${USERPROFILE:-$HOME}' : '$HOME';
+  if (platform === 'win32') {
+    return [
+      `d="\${USERPROFILE:-$HOME}/.claude/${HOOK_MARKER}"`,
+      '{ [ -d "$d" ] || mkdir -p "$d"; }',
+      'f="$d/${EPOCHREALTIME/[.,]/}-$$-$RANDOM$RANDOM"',
+      '{ printf \'{"tid":"%s","event":\' "${CLAUDE_TERMINAL_ID:-}"; tr -d \'\\n\\r\'; echo \'}\'; } > "$f.tmp"',
+      'mv -f "$f.tmp" "$f.json"',
+    ].join(' && ');
+  }
+  const home = '$HOME';
   return [
     `d="${home}/.claude/${HOOK_MARKER}"`,
     'mkdir -p "$d"',

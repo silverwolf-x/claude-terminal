@@ -178,7 +178,9 @@ test('windows with Git Bash gets the shell hook, rooted at USERPROFILE; each mac
   const fast = hooks.addHooks({}, 'win32', bash);
   const cmd = fast.hooks.Stop[0].hooks[0].command;
   assert.ok(cmd.startsWith('d="${USERPROFILE:-$HOME}/.claude/claude-terminal-events"'), 'not Git Bash $HOME, which may differ');
-  assert.strictEqual(cmd.replace('${USERPROFILE:-$HOME}', '$HOME'), hooks.hookCommand('linux'), 'otherwise the POSIX command');
+  assert.ok(!/\$\((date|od)\b/.test(cmd) && cmd.includes('$RANDOM') && cmd.includes('${EPOCHREALTIME/[.,]/}'), 'bash builtins instead of forks');
+  assert.ok(!cmd.includes('find '), 'no per-run cleanup: the extension prunes the directory');
+  assert.ok(!hooks.hookCommand('linux').includes('RANDOM'), 'macOS/Linux keep the POSIX form');
   assert.ok(Object.values(fast.hooks).every((gs) => gs[0].hooks[0].async === true));
   assert.strictEqual(hooks.hooksStatus(fast, 'win32', bash), 'current');
   assert.strictEqual(hooks.hooksStatus(fast, 'win32', {}), 'outdated', 'synced to a machine without Git Bash');
@@ -295,6 +297,28 @@ test('posix hook writes one complete file per event, even under concurrency', as
   assert.strictEqual(e3.tid, 'ct-3');
   assert.strictEqual(e3.event.prompt, 'p\n"3"', 'escaped newlines inside JSON strings survive');
   assert.strictEqual(hooks.parseHookLine('not json'), null);
+});
+
+const BASH = ['/bin/bash', 'C:\\Program Files\\Git\\bin\\bash.exe'].find((b) => fs.existsSync(b));
+test('Windows Git Bash hook: one complete file per event under USERPROFILE, unique names, under concurrency', { skip: !BASH && 'no bash' }, async () => {
+  const { execFile } = require('child_process');
+  const home = fs.mkdtempSync(path.join(tmp, 'gbhome-'));
+  const dir = path.join(home, '.claude', 'claude-terminal-events');
+  const cmd = hooks.hookCommand('win32', { gitBash: true });
+  const run = (input, tid) => new Promise((resolve, reject) => {
+    const p = execFile(BASH, ['-c', cmd], { env: { ...process.env, USERPROFILE: home, HOME: path.join(home, 'elsewhere'), CLAUDE_TERMINAL_ID: tid } }, (e) => (e ? reject(e) : resolve()));
+    p.stdin.end(input);
+  });
+  const big = '中文 '.repeat(40 * 1024); // larger than a pipe buffer, multi-byte
+  await Promise.all(Array.from({ length: 16 }, (_, i) =>
+    run(JSON.stringify({ hook_event_name: 'Stop', session_id: `S${i}`, last_assistant_message: i % 4 === 0 ? big : `p\n"${i}"` }) + '\r\n', `ct-${i}`)));
+  const files = fs.readdirSync(dir);
+  assert.strictEqual(files.filter((f) => f.endsWith('.json')).length, 16, 'none lost to a repeated name');
+  assert.ok(!files.some((f) => f.endsWith('.tmp')));
+  const events = files.map((f) => hooks.parseHookLine(fs.readFileSync(path.join(dir, f), 'utf-8').trim()));
+  assert.strictEqual(new Set(events.map((e) => e.tid)).size, 16);
+  assert.strictEqual(events.find((e) => e.event.session_id === 'S0').event.last_assistant_message, big);
+  assert.strictEqual(events.find((e) => e.event.session_id === 'S3').event.last_assistant_message, 'p\n"3"');
 });
 
 // ── settings file ──

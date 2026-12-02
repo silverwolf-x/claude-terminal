@@ -16,7 +16,7 @@ Status: implemented
 - **hook：有 Git Bash 时 Windows 改用 shell 命令。**
   - `hooks.findGitBash` 按我们对 Claude Code 找法的推断（未读其源码）检测 Git Bash：先看 `CLAUDE_CODE_GIT_BASH_PATH`（进程环境或 Claude settings 的 `env`），再看 PATH 上 `git.exe` 所在 Git 根目录下的 `bin\bash.exe`。
   - 检测宁可漏判：误判为有 Git Bash 会让所有提醒失效；漏判只是慢一点。显式路径不存在时一律视为没有。
-  - 找到时，`hookCommand('win32', {gitBash: true})` 生成 POSIX 命令，但事件目录取 `${USERPROFILE:-$HOME}`。扩展监听的是 `os.homedir()`，而 Git Bash 的 `$HOME` 可能来自 HOME 变量或 HOMEDRIVE/HOMEPATH（公司机器上常是网络盘）。
+  - 找到时，`hookCommand('win32', {gitBash: true})` 生成 bash 命令，事件目录取 `${USERPROFILE:-$HOME}`。它后来改用 bash 内建以减少 MSYS fork（约 170 ms 降到 58 ms），不再与 POSIX 形式相同，见 [windows-alert-helper](2026-12-02-windows-alert-helper.md)。扩展监听的是 `os.homedir()`，而 Git Bash 的 `$HOME` 可能来自 HOME 变量或 HOMEDRIVE/HOMEPATH（公司机器上常是网络盘）。
   - Windows 的 hook 保持 `async: true`。
   - macOS/Linux 的命令、没有 Git Bash 时的 PowerShell 命令都与以前逐字节相同，这些用户不会收到"hooks 需要更新"的提示。
 - **`hooksStatus` 只把本机应跑的那种写法算作 `current`。**
