@@ -269,7 +269,9 @@ test('tool hooks are matcher-scoped to the tools that wait for you; 2.x installs
   assert.strictEqual(hooks.hooksStatus(hooks.addHooks(v2, 'darwin'), 'darwin'), 'current');
 });
 
-test('posix hook writes one complete file per event, even under concurrency', async () => {
+/** A POSIX sh to run the macOS/Linux hook with: /bin/sh, or Git for Windows' sh on Windows. */
+const SH = ['/bin/sh', 'C:\\Program Files\\Git\\bin\\sh.exe'].find((b) => fs.existsSync(b));
+test('posix hook writes one complete file per event, even under concurrency', { skip: !SH && 'no POSIX sh' }, async () => {
   const { exec } = require('child_process');
   const home = path.join(tmp, 'hookhome');
   const dir = path.join(home, '.claude', 'claude-terminal-events');
@@ -280,7 +282,7 @@ test('posix hook writes one complete file per event, even under concurrency', as
   const cmd = hooks.hookCommand('linux');
   assert.ok(!cmd.includes(os.homedir()), 'home-relative, portable across machines');
   const run = (input, tid) => new Promise((resolve, reject) => {
-    const p = exec(cmd, { env: { ...process.env, HOME: home, CLAUDE_TERMINAL_ID: tid }, shell: '/bin/sh' }, (e) => (e ? reject(e) : resolve()));
+    const p = exec(cmd, { env: { ...process.env, HOME: home, CLAUDE_TERMINAL_ID: tid }, shell: SH }, (e) => (e ? reject(e) : resolve()));
     p.stdin.end(input);
   });
   const big = 'x'.repeat(200 * 1024); // larger than a pipe buffer
@@ -429,7 +431,12 @@ test('cross-window claims: exactly one winner', () => {
   assert.strictEqual(claims.claim(dir, 'k1'), false);
   assert.strictEqual(claims.claim(dir, 'k2'), true);
   assert.strictEqual(claims.claim(dir, 'k1', Date.now() + claims.TTL_MS + 1000), true, 'stale claims expire');
-  assert.strictEqual(claims.claim('/dev/null/nope', 'k'), true, 'I/O errors never silence alerts');
+  // A directory under a regular file can't be created on any OS (on Windows, /dev/null/... is an
+  // ordinary path that a first run would create, and every later run would then find claimed).
+  const file = path.join(tmp, 'claims-not-a-dir');
+  fs.writeFileSync(file, '');
+  assert.strictEqual(claims.claim(path.join(file, 'nope'), 'k'), true, 'I/O errors never silence alerts');
+  assert.strictEqual(claims.claim(path.join(file, 'nope'), 'k'), true, 'and keep not silencing them');
 });
 
 test('atomic update writes through symlinks', () => {
