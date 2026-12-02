@@ -4,6 +4,7 @@ const vscode = require('vscode');
 const fs = require('fs');
 const path = require('path');
 const util = require('../util');
+const l10n = require('../l10n');
 const limits = require('../core/limits');
 const { UsageTracker, dayStart } = require('../usage');
 const { PriceBook } = require('../pricing');
@@ -12,7 +13,12 @@ const REFRESH_COMMAND = 'claude-terminal.refreshUsage';
 /** A click can force a limit check, but not more often than this. */
 const MIN_FORCED_GAP_MS = 10 * 1000;
 const MAX_TOKENS = 8;
-const KINDS = [['input', 'Input'], ['output', 'Output'], ['cacheRead', 'Cache read'], ['cacheWrite', 'Cache write']];
+const kinds = () => [
+  ['input', l10n.t({ message: 'Input', comment: 'Token kind' })],
+  ['output', l10n.t({ message: 'Output', comment: 'Token kind' })],
+  ['cacheRead', l10n.t({ message: 'Cache read', comment: 'Token kind' })],
+  ['cacheWrite', l10n.t({ message: 'Cache write', comment: 'Token kind' })],
+];
 
 const money = (x) => `$${x.toFixed(2)}`;
 const pct = (u) => `${Math.round(u * 100)}%`;
@@ -35,7 +41,7 @@ class UsageStatus {
     this.tracker = new UsageTracker(projectsDir);
     this.prices = new PriceBook(priceCacheFile);
     this.item = vscode.window.createStatusBarItem('claudeTerminal.usage', vscode.StatusBarAlignment.Right, 998);
-    this.item.name = 'Claude Usage';
+    this.item.name = l10n.t('Claude Usage');
     this.item.command = REFRESH_COMMAND;
     this.dirty = true;
     this.day = 0;
@@ -168,23 +174,25 @@ class UsageStatus {
   renderUsage(md, t, tokens, showCost) {
     const fmt = util.formatTokens;
     const models = Object.entries(t.byModel).filter(([, v]) => v.tokens > 0).sort((a, b) => b[1].tokens - a[1].tokens);
+    const tokensText = l10n.t('{0} tokens', fmt(tokens));
     const sub = [
-      showCost ? `${fmt(tokens)} tokens` : null,
-      models.length === 1 ? `all on \`${models[0][0].replace(/`/g, '')}\`` : models.length > 1 ? `${models.length} models` : null,
-      'all sessions',
+      showCost ? tokensText : null,
+      models.length === 1 ? l10n.t('all on {0}', `\`${models[0][0].replace(/`/g, '')}\``) : models.length > 1 ? l10n.t('{0} models', models.length) : null,
+      l10n.t('all sessions'),
     ].filter(Boolean).join(' · ');
-    md.appendMarkdown(`#### ${showCost ? money(t.cost) : `${fmt(tokens)} tokens`} today\n\n${sub}\n\n`);
+    md.appendMarkdown(`#### ${l10n.t('{0} today', showCost ? money(t.cost) : tokensText)}\n\n${sub}\n\n`);
 
     const share = (k) => (t.cost > 0 ? t.costBy[k] / t.cost : 0);
+    const [hTokens, hCost, hShare] = [l10n.t('Tokens'), l10n.t('Cost'), l10n.t('Share')];
     md.appendMarkdown([
-      `| | Tokens |${showCost ? ' Cost | Share |' : ''}`,
+      `| | ${hTokens} |${showCost ? ` ${hCost} | ${hShare} |` : ''}`,
       `|:--|--:|${showCost ? '--:|--:|' : ''}`,
-      ...KINDS.map(([k, label]) => `| ${label} | ${fmt(t[k])} |${showCost ? ` ${money(t.costBy[k])} | ${pct(share(k))} |` : ''}`),
+      ...kinds().map(([k, label]) => `| ${label} | ${fmt(t[k])} |${showCost ? ` ${money(t.costBy[k])} | ${pct(share(k))} |` : ''}`),
     ].join('\n') + '\n\n');
 
     if (models.length > 1) {
       md.appendMarkdown([
-        `| Model | Tokens |${showCost ? ' Cost |' : ''}`,
+        `| ${l10n.t('Model')} | ${hTokens} |${showCost ? ` ${hCost} |` : ''}`,
         `|:--|--:|${showCost ? '--:|' : ''}`,
         ...models.map(([m, v]) => `| \`${m.replace(/`/g, '')}\` | ${fmt(v.tokens)} |${showCost ? ` ${v.priced ? money(v.cost) : '—'} |` : ''}`),
       ].join('\n') + '\n\n');
@@ -194,16 +202,17 @@ class UsageStatus {
   /** One row per token, one column per limit window any token reported (5 hours, Weekly, Weekly · Fable, …). */
   renderLimits(md) {
     md.appendMarkdown('---\n\n');
-    if (!this.limitsAt) { md.appendMarkdown('**Plan limits** $(sync~spin) checking…\n\n'); return; }
+    const heading = l10n.t('Plan limits');
+    if (!this.limitsAt) { md.appendMarkdown(`**${heading}** $(sync~spin) ${l10n.t('checking…')}\n\n`); return; }
     if (!this.limits.length) {
-      md.appendMarkdown('**Plan limits** — _no Claude subscription token (`sk-ant-oat…`) in `~/.claude/settings.json` or `~/.claude/.credentials.json`._\n\n');
+      md.appendMarkdown(`**${heading}** — _${l10n.t('no Claude subscription token ({0}) in {1} or {2}.', '`sk-ant-oat…`', '`~/.claude/settings.json`', '`~/.claude/.credentials.json`')}_\n\n`);
       return;
     }
     // Every token failed the same way (e.g. offline): one line, not one row per token.
     const errors = new Set(this.limits.map((r) => (r.ok ? null : r.error)));
     if (errors.size === 1 && !errors.has(null)) {
       const n = this.limits.length;
-      md.appendMarkdown(`**Plan limits** $(error) ${cell([...errors][0])}${n > 1 ? ` _(all ${n} tokens)_` : ''}\n\n`);
+      md.appendMarkdown(`**${heading}** $(error) ${cell([...errors][0])}${n > 1 ? ` _${l10n.t('(all {0} tokens)', n)}_` : ''}\n\n`);
       return;
     }
     const cols = new Map();
@@ -216,7 +225,7 @@ class UsageStatus {
       if (!w) return '—';
       const flag = w.status === 'rejected' ? ' $(error)' : w.status === 'allowed_warning' ? ' $(warning)' : '';
       const at = w.resetAt ? limits.formatAt(w.resetAt, now) : '';
-      const when = w.status === 'rejected' ? `**limit reached**${at ? ` · ${at}` : ''}` : w.resetAt ? `${limits.formatIn(w.resetAt, now)} · ${at}` : '';
+      const when = w.status === 'rejected' ? `**${l10n.t('limit reached')}**${at ? ` · ${at}` : ''}` : w.resetAt ? `${limits.formatIn(w.resetAt, now)} · ${at}` : '';
       return `\`${limits.bar(w.utilization, 10)}\` ${pct(w.utilization)}${flag}${when ? `<br>${when}` : ''}`;
     };
     const rows = this.limits.map((r) => {
@@ -225,7 +234,7 @@ class UsageStatus {
       return `| ${name} | ${ids.map((id) => windowCell(r.windows.find((w) => w.id === id))).join(' | ')} |`;
     });
     md.appendMarkdown([
-      `| Plan limits | ${ids.length ? ids.map((id) => cell(cols.get(id))).join(' | ') : ''} |`,
+      `| ${heading} | ${ids.length ? ids.map((id) => cell(cols.get(id))).join(' | ') : ''} |`,
       `|:--|${ids.length ? ids.map(() => ':--|').join('') : ':--|'}`,
       ...rows,
     ].join('\n') + '\n\n');
@@ -233,15 +242,21 @@ class UsageStatus {
 
   renderFooter(md, t, showCost) {
     const fmt = util.formatTokens;
-    const at = (ms) => new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    const loc = l10n.locale();
+    const at = (ms) => new Date(ms).toLocaleTimeString(loc, { hour: '2-digit', minute: '2-digit' });
     const notes = [];
     if (showCost) {
-      const src = this.priceTable() ? `API list prices (price list ${new Date(this.prices.fetchedAt).toLocaleDateString()} ${at(this.prices.fetchedAt)})` : 'built-in API list prices';
-      notes.push(`Cost at ${src}; subscriptions bill differently.`);
-      if (t.unpricedTokens) notes.push(`${fmt(t.unpricedTokens)} tokens from models without an official price are not priced.`);
+      notes.push(this.priceTable()
+        ? l10n.t('Cost at API list prices (price list {0} {1}); subscriptions bill differently.', new Date(this.prices.fetchedAt).toLocaleDateString(loc), at(this.prices.fetchedAt))
+        : l10n.t('Cost at built-in API list prices; subscriptions bill differently.'));
+      if (t.unpricedTokens) notes.push(l10n.t('{0} tokens from models without an official price are not priced.', fmt(t.unpricedTokens)));
     }
-    if (this.cfg('usage.showLimits') && this.limitsAt) notes.push(`Limits checked ${at(this.limitsAt)}${this.limits.length > 1 && this.limits.some((r) => r.ok) ? ' ($(check) = token in use)' : ''}.`);
-    md.appendMarkdown(`---\n\n${notes.length ? `_${notes.join(' ')}_ ` : ''}[$(refresh) Refresh](command:${REFRESH_COMMAND})`);
+    if (this.cfg('usage.showLimits') && this.limitsAt) {
+      notes.push(this.limits.length > 1 && this.limits.some((r) => r.ok)
+        ? l10n.t('Limits checked {0} ($(check) = token in use).', at(this.limitsAt))
+        : l10n.t('Limits checked {0}.', at(this.limitsAt)));
+    }
+    md.appendMarkdown(`---\n\n${notes.length ? `_${notes.join(' ')}_ ` : ''}[${l10n.t('$(refresh) Refresh')}](command:${REFRESH_COMMAND})`);
   }
 
   dispose() {

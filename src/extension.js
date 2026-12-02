@@ -9,6 +9,7 @@ const path = require('path');
 const os = require('os');
 
 const util = require('./util');
+const l10n = require('./l10n');
 const hooks = require('./hooks');
 const jsonFile = require('./jsonFile');
 const claims = require('./claims');
@@ -223,59 +224,64 @@ async function installHooks(silent = false) {
   if (!cur.ok) { vscode.window.showErrorMessage(cur.error.message); return; }
   refreshHookState();
   if (hookState === 'current') {
-    if (!silent) vscode.window.showInformationMessage('Claude Terminal alerts are already enabled.');
+    if (!silent) vscode.window.showInformationMessage(l10n.t('Claude Terminal alerts are already enabled.'));
     return;
   }
   if (!silent) {
+    const enable = l10n.t('Enable');
     const ok = await vscode.window.showInformationMessage(
-      'Enable Claude Terminal alerts?',
-      { modal: true, detail: `Adds ${[...new Set(hooks.HOOK_EVENTS)].join(', ')} hooks to ${SETTINGS_FILE}. A backup is saved next to it and your other settings and hooks are kept.` },
-      'Enable');
-    if (ok !== 'Enable') return;
+      l10n.t('Enable Claude Terminal alerts?'),
+      { modal: true, detail: l10n.t('Adds {0} hooks to {1}. A backup is saved next to it and your other settings and hooks are kept.', [...new Set(hooks.HOOK_EVENTS)].join(', '), SETTINGS_FILE) },
+      enable);
+    if (ok !== enable) return;
   }
   try {
     // Re-reads the file and re-applies the change, so edits made while the dialog was open are kept.
     const { backup } = jsonFile.updateJsonFileAtomic(SETTINGS_FILE, (data) => hooks.addHooks(data, process.platform, hookOptions(data)));
     out.info(`Hooks installed${backup ? `; backup: ${backup}` : ''}`);
   } catch (e) {
-    vscode.window.showErrorMessage(`Could not update ${SETTINGS_FILE}: ${e.message}`);
+    vscode.window.showErrorMessage(l10n.t('Could not update {0}: {1}', SETTINGS_FILE, e.message));
     return;
   }
   refreshHookState();
-  vscode.window.showInformationMessage('Claude Terminal alerts enabled. Claude sessions that are already running pick them up after a restart.');
+  vscode.window.showInformationMessage(l10n.t('Claude Terminal alerts enabled. Claude sessions that are already running pick them up after a restart.'));
 }
 
 async function uninstallHooks() {
   const cur = readClaudeSettings();
   if (!cur.ok) { vscode.window.showErrorMessage(cur.error.message); return; }
   if (hooks.hooksStatus(cur.data, process.platform) === 'none') {
-    vscode.window.showInformationMessage('Claude Terminal hooks are not installed.');
+    vscode.window.showInformationMessage(l10n.t('Claude Terminal hooks are not installed.'));
     return;
   }
   try {
     jsonFile.updateJsonFileAtomic(SETTINGS_FILE, (data) => hooks.removeHooks(data));
   } catch (e) {
-    vscode.window.showErrorMessage(`Could not update ${SETTINGS_FILE}: ${e.message}`);
+    vscode.window.showErrorMessage(l10n.t('Could not update {0}: {1}', SETTINGS_FILE, e.message));
     return;
   }
   refreshHookState();
-  vscode.window.showInformationMessage('Claude Terminal hooks removed. Alerts are off until you enable them again.');
+  vscode.window.showInformationMessage(l10n.t('Claude Terminal hooks removed. Alerts are off until you enable them again.'));
 }
 
 async function maybeOnboard() {
   refreshHookState();
   if (hookState === 'outdated') {
-    const a = await vscode.window.showInformationMessage('Claude Terminal: your alert hooks are from an older version.', 'Update', 'Remove');
-    if (a === 'Update') await installHooks(true);
-    else if (a === 'Remove') await uninstallHooks();
+    const update = l10n.t('Update');
+    const remove = l10n.t('Remove');
+    const a = await vscode.window.showInformationMessage(l10n.t('Claude Terminal: your alert hooks are from an older version.'), update, remove);
+    if (a === update) await installHooks(true);
+    else if (a === remove) await uninstallHooks();
     return;
   }
   if (hookState !== 'none' || ctx.globalState.get('hooksPromptDeclined')) return;
+  const enable = l10n.t('Enable');
+  const never = l10n.t("Don't ask again");
   const a = await vscode.window.showInformationMessage(
-    'Claude Terminal needs Claude Code hooks to tell when Claude finishes or needs your input (adds hooks to ~/.claude/settings.json).',
-    'Enable', 'Not now', "Don't ask again");
-  if (a === 'Enable') await installHooks(true);
-  else if (a === "Don't ask again") await ctx.globalState.update('hooksPromptDeclined', true);
+    l10n.t('Claude Terminal needs Claude Code hooks to tell when Claude finishes or needs your input (adds hooks to ~/.claude/settings.json).'),
+    enable, l10n.t('Not now'), never);
+  if (a === enable) await installHooks(true);
+  else if (a === never) await ctx.globalState.update('hooksPromptDeclined', true);
 }
 
 /** Push providers removed in 3.0 (Bark, Telegram): tell the user once instead of failing silently. */
@@ -284,7 +290,7 @@ async function checkPushProvider() {
   if (!p || p === 'none' || PROVIDERS.includes(p)) return;
   out.warn(`Push provider "${p}" is no longer supported`);
   const a = await vscode.window.showWarningMessage(
-    `Claude Terminal: the "${p}" phone push was removed. Use ntfy, or a webhook (Bark and Telegram both accept one).`, 'Set Up Phone Notifications…');
+    l10n.t('Claude Terminal: the "{0}" phone push was removed. Use ntfy, or a webhook (Bark and Telegram both accept one).', p), l10n.t('Set Up Phone Notifications…'));
   if (a) await pushService.setup();
 }
 
@@ -348,11 +354,11 @@ async function openOrFocus() {
 function runningElsewhere(s) {
   if (!s) return '';
   if (s.elsewhereAt && Date.now() - s.elsewhereAt < ELSEWHERE_TTL_MS) {
-    return s.elsewhere === 'window' ? 'This session is open in a Claude terminal of another VS Code window.'
-      : s.elsewhere === 'outside' ? 'This session was last running in a terminal Claude Terminal did not start (another app, or a plain VS Code terminal).'
-        : 'This session may still be running in a Claude terminal this window has not recognised yet.';
+    return s.elsewhere === 'window' ? l10n.t('This session is open in a Claude terminal of another VS Code window.')
+      : s.elsewhere === 'outside' ? l10n.t('This session was last running in a terminal Claude Terminal did not start (another app, or a plain VS Code terminal).')
+        : l10n.t('This session may still be running in a Claude terminal this window has not recognised yet.');
   }
-  if (Date.now() - s.updatedAt < 2 * 60 * 1000 && (s.status === 'running' || s.status === 'attention')) return 'This session was working moments ago.';
+  if (Date.now() - s.updatedAt < 2 * 60 * 1000 && (s.status === 'running' || s.status === 'attention')) return l10n.t('This session was working moments ago.');
   return '';
 }
 
@@ -364,11 +370,12 @@ async function openSession(sid) {
   const s = sessions.get(sid);
   const why = runningElsewhere(s);
   if (why) {
+    const anyway = l10n.t('Resume Here Anyway');
     const pick = await vscode.window.showWarningMessage(why,
-      { modal: true, detail: 'Resuming it here as well would run the same session twice. Go back to where it runs, or resume here only if that one is closed.' },
-      'Resume Here Anyway');
+      { modal: true, detail: l10n.t('Resuming it here as well would run the same session twice. Go back to where it runs, or resume here only if that one is closed.') },
+      anyway);
     // Seen either way: a cancelled dialog must not leave the alert behind to open it again.
-    if (pick !== 'Resume Here Anyway') { alerts.acknowledge(sid); return; }
+    if (pick !== anyway) { alerts.acknowledge(sid); return; }
   }
   const cwd = s?.cwd && fs.existsSync(s.cwd) ? s.cwd : undefined;
   if (terminals.create({ args: ['--resume', sid], cwd, resumeId: sid })) alerts.acknowledge(sid);
@@ -409,7 +416,7 @@ async function deliverToClaude(build) {
   }
   await vscode.env.clipboard.writeText(build(terminals.defaultCwd()));
   terminals.create();
-  vscode.window.showInformationMessage(`Claude is starting. The reference was copied — paste it (${process.platform === 'darwin' ? '⌘V' : 'Ctrl+V'}) once Claude is ready.`);
+  vscode.window.showInformationMessage(l10n.t('Claude is starting. The reference was copied — paste it ({0}) once Claude is ready.', process.platform === 'darwin' ? '⌘V' : 'Ctrl+V'));
 }
 
 async function sendSelection() {
@@ -448,6 +455,7 @@ function userAtVsCode() {
 
 function activate(context) {
   ctx = context;
+  l10n.use(vscode.l10n || null, vscode.env.language);
   out = vscode.window.createOutputChannel('Claude Terminal', { log: true });
   sessions = new SessionStore();
   terminals = new Terminals({ ctx, cfg, sessions });
@@ -525,7 +533,7 @@ function activate(context) {
   reg('claude-terminal.sendFile', sendFiles);
   reg('claude-terminal.toggleDnd', () => alerts.toggleDnd());
   reg('claude-terminal.testSound', async () => {
-    const kind = await soundPicker.pickKind('Preview which alert? (sound, speech, desktop notification and push — as configured)');
+    const kind = await soundPicker.pickKind(l10n.t('Preview which alert? (sound, speech, desktop notification and push — as configured)'));
     if (kind) await alerts.test(kind);
   });
   reg('claude-terminal.chooseSound', () => soundPicker.chooseSound({ cfg, run, play: (kind) => alerts.playSound(kind, true) }));

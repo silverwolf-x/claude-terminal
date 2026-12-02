@@ -5,7 +5,9 @@ const vscode = require('vscode');
 const fs = require('fs');
 const os = require('os');
 const util = require('../util');
+const l10n = require('../l10n');
 
+/** Never translated: adoptExisting() recognises Claude terminals by this name after a reload. */
 const TERMINAL_NAME = 'Claude';
 const ENV_TID = 'CLAUDE_TERMINAL_ID';
 const SESSION_ID_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{5,127}$/;
@@ -159,7 +161,7 @@ class Terminals {
   /** @param {{args?: string[], cwd?: string, resumeId?: string}} [o] */
   create({ args = [], cwd, resumeId } = {}) {
     if (resumeId && !SESSION_ID_RE.test(resumeId)) {
-      vscode.window.showErrorMessage('Invalid Claude session id.');
+      vscode.window.showErrorMessage(l10n.t('Invalid Claude session id.'));
       return undefined;
     }
     const id = newTerminalId();

@@ -2,7 +2,7 @@
 	"name": "claude-terminal",
 	"displayName": "Claude Terminal",
 	"publisher": "cjnoname",
-	"description": "Run Claude Code CLI in the editor with one shortcut. Get sound, desktop and phone alerts when Claude finishes or waits for your input, from Claude Code hooks. Session list and usage stats included.",
+	"description": "%extension.description%",
 	"version": "12.0.14",
 	"icon": "icon.png",
 	"license": "MIT",
@@ -36,11 +36,13 @@
 		"onStartupFinished"
 	],
 	"main": "./src/extension.js",
+	"l10n": "./l10n",
 	"scripts": {
 		"lint": "eslint .",
 		"test": "node --test test/",
 		"check": "npm run lint && npm test",
 		"icon": "node scripts/make-icon.js",
+		"l10n:export": "node scripts/l10n-export.js",
 		"package": "npx -y @vscode/vsce package",
 		"vscode:uninstall": "node ./src/uninstall.js",
 		"test:core": "node --test test/core.test.js"
@@ -59,7 +61,7 @@
 			"claudeTerminal": [
 				{
 					"id": "claudeTerminal.sessions",
-					"name": "Sessions",
+					"name": "%view.sessions.name%",
 					"icon": "media/activity.svg"
 				}
 			]
@@ -67,120 +69,120 @@
 		"viewsWelcome": [
 			{
 				"view": "claudeTerminal.sessions",
-				"contents": "No recent Claude sessions in this workspace.\n[Start Claude](command:claude-terminal.newSession)\n[Continue last conversation](command:claude-terminal.continue)"
+				"contents": "%view.sessions.welcome%"
 			}
 		],
 		"commands": [
 			{
 				"command": "claude-terminal.open",
-				"title": "Open / Focus Claude",
+				"title": "%command.open.title%",
 				"category": "Claude Terminal",
 				"icon": "icon.png"
 			},
 			{
 				"command": "claude-terminal.newSession",
-				"title": "New Claude Session",
+				"title": "%command.newSession.title%",
 				"category": "Claude Terminal",
 				"icon": "$(add)"
 			},
 			{
 				"command": "claude-terminal.continue",
-				"title": "Continue Last Conversation",
+				"title": "%command.continue.title%",
 				"category": "Claude Terminal"
 			},
 			{
 				"command": "claude-terminal.resume",
-				"title": "Resume a Conversation…",
+				"title": "%command.resume.title%",
 				"category": "Claude Terminal",
 				"icon": "$(history)"
 			},
 			{
 				"command": "claude-terminal.focusClaude",
-				"title": "Jump to Session Needing Attention",
+				"title": "%command.focusClaude.title%",
 				"category": "Claude Terminal"
 			},
 			{
 				"command": "claude-terminal.openSession",
-				"title": "Open Session",
+				"title": "%command.openSession.title%",
 				"category": "Claude Terminal"
 			},
 			{
 				"command": "claude-terminal.resumeSession",
-				"title": "Resume in New Terminal",
+				"title": "%command.resumeSession.title%",
 				"category": "Claude Terminal",
 				"icon": "$(debug-restart)"
 			},
 			{
 				"command": "claude-terminal.copySessionId",
-				"title": "Copy Session ID",
+				"title": "%command.copySessionId.title%",
 				"category": "Claude Terminal"
 			},
 			{
 				"command": "claude-terminal.revealTranscript",
-				"title": "Open Transcript File",
+				"title": "%command.revealTranscript.title%",
 				"category": "Claude Terminal"
 			},
 			{
 				"command": "claude-terminal.refreshSessions",
-				"title": "Refresh Sessions",
+				"title": "%command.refreshSessions.title%",
 				"category": "Claude Terminal",
 				"icon": "$(refresh)"
 			},
 			{
 				"command": "claude-terminal.sendSelection",
-				"title": "Send Selection to Claude",
+				"title": "%command.sendSelection.title%",
 				"category": "Claude Terminal"
 			},
 			{
 				"command": "claude-terminal.sendFile",
-				"title": "Send File to Claude",
+				"title": "%command.sendFile.title%",
 				"category": "Claude Terminal"
 			},
 			{
 				"command": "claude-terminal.toggleDnd",
-				"title": "Toggle Do Not Disturb",
+				"title": "%command.toggleDnd.title%",
 				"category": "Claude Terminal",
 				"icon": "$(bell-slash)"
 			},
 			{
 				"command": "claude-terminal.testSound",
-				"title": "Test Alert",
+				"title": "%command.testSound.title%",
 				"category": "Claude Terminal"
 			},
 			{
 				"command": "claude-terminal.chooseSound",
-				"title": "Choose Alert Sound…",
+				"title": "%command.chooseSound.title%",
 				"category": "Claude Terminal"
 			},
 			{
 				"command": "claude-terminal.setupPush",
-				"title": "Set Up Phone Notifications…",
+				"title": "%command.setupPush.title%",
 				"category": "Claude Terminal"
 			},
 			{
 				"command": "claude-terminal.installHooks",
-				"title": "Enable Alerts (Install Claude Code Hooks)",
+				"title": "%command.installHooks.title%",
 				"category": "Claude Terminal"
 			},
 			{
 				"command": "claude-terminal.uninstallHooks",
-				"title": "Remove Claude Code Hooks",
+				"title": "%command.uninstallHooks.title%",
 				"category": "Claude Terminal"
 			},
 			{
 				"command": "claude-terminal.clearAlerts",
-				"title": "Clear Alerts",
+				"title": "%command.clearAlerts.title%",
 				"category": "Claude Terminal",
 				"icon": "$(clear-all)"
 			},
 			{
 				"command": "claude-terminal.refreshUsage",
-				"title": "Refresh Usage",
+				"title": "%command.refreshUsage.title%",
 				"category": "Claude Terminal"
 			},
 			{
 				"command": "claude-terminal.showLog",
-				"title": "Show Log",
+				"title": "%command.showLog.title%",
 				"category": "Claude Terminal"
 			}
 		],
@@ -333,18 +335,18 @@
 		},
 		"configuration": [
 			{
-				"title": "Terminal",
+				"title": "%config.section.terminal.title%",
 				"properties": {
 					"claudeTerminal.terminal.command": {
 						"type": "string",
 						"default": "claude",
-						"description": "Command used to start Claude Code. User settings only (a workspace cannot change it).",
+						"description": "%config.terminal.command.description%",
 						"scope": "machine"
 					},
 					"claudeTerminal.terminal.args": {
 						"type": "string",
 						"default": "",
-						"description": "Extra arguments for every session, e.g. `--model opus`.",
+						"description": "%config.terminal.args.description%",
 						"scope": "machine"
 					},
 					"claudeTerminal.terminal.location": {
@@ -354,44 +356,44 @@
 							"panel"
 						],
 						"default": "editor",
-						"description": "Where Claude opens."
+						"description": "%config.terminal.location.description%"
 					},
 					"claudeTerminal.terminal.openToSide": {
 						"type": "boolean",
 						"default": true,
-						"description": "When files are open, split and open Claude beside them."
+						"description": "%config.terminal.openToSide.description%"
 					},
 					"claudeTerminal.terminal.fastLaunch": {
 						"type": "boolean",
 						"default": true,
-						"markdownDescription": "Windows only: start Claude before your shell profile and VS Code shell integration load, instead of typing it into your default shell (about 0.4–0.9 s faster). PowerShell and cmd start Claude themselves and load your profile once it exits; other shells start through `cmd.exe`. Turn it off if Claude needs something your shell profile sets up (environment variables, proxy, a Node version manager). Your default shell opens when Claude exits. Falls back to the normal launch when `cmd.exe` cannot find the command (for example a PowerShell alias, or a PATH entry only your profile adds) or the command line contains `& | < > ^ % \" ( ) !` (with PowerShell also `' $` or a backtick).",
+						"markdownDescription": "%config.terminal.fastLaunch.markdownDescription%",
 						"scope": "machine"
 					},
 					"claudeTerminal.terminal.reuseExisting": {
 						"type": "boolean",
 						"default": true,
-						"description": "The main shortcut focuses an existing Claude terminal instead of starting a new one."
+						"description": "%config.terminal.reuseExisting.description%"
 					}
 				}
 			},
 			{
-				"title": "Alerts",
+				"title": "%config.section.alerts.title%",
 				"properties": {
 					"claudeTerminal.notification.onDone": {
 						"type": "boolean",
 						"default": true,
-						"description": "Alert when Claude finishes a task."
+						"description": "%config.notification.onDone.description%"
 					},
 					"claudeTerminal.notification.onAttention": {
 						"type": "boolean",
 						"default": true,
-						"description": "Alert when Claude needs permission, asks a question or presents a plan for review."
+						"description": "%config.notification.onAttention.description%"
 					},
 					"claudeTerminal.notification.minDurationSeconds": {
 						"type": "number",
 						"default": 0,
 						"minimum": 0,
-						"description": "Only alert for finished tasks that took at least this many seconds. Skips quick replies."
+						"description": "%config.notification.minDurationSeconds.description%"
 					},
 					"claudeTerminal.notification.scope": {
 						"type": "string",
@@ -401,74 +403,74 @@
 						],
 						"default": "workspace",
 						"enumDescriptions": [
-							"Sessions inside this window's workspace folders only (no duplicate alerts across windows).",
-							"Every Claude session on this machine."
+							"%config.notification.scope.enumDescriptions.workspace%",
+							"%config.notification.scope.enumDescriptions.all%"
 						],
-						"description": "Which Claude sessions this window tracks."
+						"description": "%config.notification.scope.description%"
 					},
 					"claudeTerminal.notification.suppressWhenFocused": {
 						"type": "boolean",
 						"default": true,
-						"description": "Stay quiet when you're already looking at that Claude session."
+						"description": "%config.notification.suppressWhenFocused.description%"
 					},
 					"claudeTerminal.notification.systemNotification": {
 						"type": "boolean",
 						"default": true,
-						"description": "Desktop notification when VS Code is in the background."
+						"description": "%config.notification.systemNotification.description%"
 					},
 					"claudeTerminal.notification.showBell": {
 						"type": "boolean",
 						"default": true,
-						"description": "Show pending alerts until you return to Claude: the status bar item (click it to jump to the right session), the count on the activity bar icon and the ● in the session list."
+						"description": "%config.notification.showBell.description%"
 					},
 					"claudeTerminal.notification.showMessage": {
 						"type": "boolean",
 						"default": false,
-						"description": "Also show a VS Code notification popup."
+						"description": "%config.notification.showMessage.description%"
 					},
 					"claudeTerminal.notification.showDndToggle": {
 						"type": "boolean",
 						"default": true,
-						"description": "Show a mute button in the status bar."
+						"description": "%config.notification.showDndToggle.description%"
 					},
 					"claudeTerminal.notification.quietHours": {
 						"type": "string",
 						"default": "",
 						"pattern": "^(\\s*|\\d{1,2}:\\d{2}\\s*-\\s*\\d{1,2}:\\d{2})$",
-						"markdownDescription": "Mute sounds and desktop alerts during these hours, e.g. `22:00-08:00`. Leave empty to disable."
+						"markdownDescription": "%config.notification.quietHours.markdownDescription%"
 					},
 					"claudeTerminal.notification.alertOnBackgroundTurns": {
 						"type": "boolean",
 						"default": false,
-						"markdownDescription": "Alert immediately when Claude ends a turn that only answered a background task event (a Monitor or background command reporting progress, `<task-notification>`) while background tasks are still running. Off by default: such turns are usually progress updates, and the alert is held for `#claudeTerminal.notification.backgroundTurnDelaySeconds#` instead. Turns you started yourself always alert."
+						"markdownDescription": "%config.notification.alertOnBackgroundTurns.markdownDescription%"
 					},
 					"claudeTerminal.notification.backgroundTurnDelaySeconds": {
 						"type": "number",
 						"default": 180,
 						"minimum": 0,
-						"markdownDescription": "For turns that only answered a background task event: raise the *finished* alert if no new prompt or background event arrives within this many seconds. This catches Claude's final summary when a Monitor never exits (e.g. `tail -F`), without ringing for every progress update. `0` = never alert for these turns."
+						"markdownDescription": "%config.notification.backgroundTurnDelaySeconds.markdownDescription%"
 					},
 					"claudeTerminal.notification.showDetails": {
 						"type": "boolean",
 						"default": true,
-						"description": "Include the reply summary or tool command in desktop notifications. Turn off if your screen is visible to others."
+						"description": "%config.notification.showDetails.description%"
 					}
 				}
 			},
 			{
-				"title": "Sound",
+				"title": "%config.section.sound.title%",
 				"properties": {
 					"claudeTerminal.sound.enabled": {
 						"type": "boolean",
 						"default": true,
-						"description": "Play sounds."
+						"description": "%config.sound.enabled.description%"
 					},
 					"claudeTerminal.sound.volume": {
 						"type": "number",
 						"default": 50,
 						"minimum": 0,
 						"maximum": 100,
-						"description": "Volume 0–100."
+						"description": "%config.sound.volume.description%"
 					},
 					"claudeTerminal.sound.done.name": {
 						"type": "string",
@@ -489,7 +491,7 @@
 							"Tink"
 						],
 						"default": "Glass",
-						"description": "macOS sound for 'finished'. Use 'Choose Alert Sound…' to preview."
+						"description": "%config.sound.done.name.description%"
 					},
 					"claudeTerminal.sound.attention.name": {
 						"type": "string",
@@ -510,35 +512,35 @@
 							"Tink"
 						],
 						"default": "Ping",
-						"description": "macOS sound for 'needs input'."
+						"description": "%config.sound.attention.name.description%"
 					},
 					"claudeTerminal.sound.done.customFile": {
 						"type": "string",
 						"default": "",
-						"description": "Custom audio file for 'finished' (wav/mp3/aiff…).",
+						"description": "%config.sound.done.customFile.description%",
 						"scope": "machine"
 					},
 					"claudeTerminal.sound.attention.customFile": {
 						"type": "string",
 						"default": "",
-						"description": "Custom audio file for 'needs input'.",
+						"description": "%config.sound.attention.customFile.description%",
 						"scope": "machine"
 					},
 					"claudeTerminal.sound.repeatAttentionSeconds": {
 						"type": "number",
 						"default": 0,
 						"minimum": 0,
-						"description": "Replay the 'needs input' sound every N seconds until you respond. 0 = off."
+						"description": "%config.sound.repeatAttentionSeconds.description%"
 					},
 					"claudeTerminal.sound.speak": {
 						"type": "boolean",
 						"default": false,
-						"description": "Also announce alerts by voice, e.g. 'Claude finished in my-project'."
+						"description": "%config.sound.speak.description%"
 					}
 				}
 			},
 			{
-				"title": "Phone notifications",
+				"title": "%config.section.phone-notifications.title%",
 				"properties": {
 					"claudeTerminal.push.provider": {
 						"type": "string",
@@ -548,39 +550,39 @@
 							"webhook"
 						],
 						"default": "none",
-						"markdownDescription": "Send alerts to your phone. Run **Claude Terminal: Set Up Phone Notifications…**. Credentials are kept in VS Code secure storage, not in settings.",
+						"markdownDescription": "%config.push.provider.markdownDescription%",
 						"scope": "machine"
 					},
 					"claudeTerminal.push.delaySeconds": {
 						"type": "number",
 						"default": 30,
 						"minimum": 0,
-						"description": "Only push if the alert is still unanswered after this many seconds."
+						"description": "%config.push.delaySeconds.description%"
 					},
 					"claudeTerminal.push.onlyWhenAway": {
 						"type": "boolean",
 						"default": true,
-						"description": "Don't push while the VS Code window is focused."
+						"description": "%config.push.onlyWhenAway.description%"
 					},
 					"claudeTerminal.push.onDone": {
 						"type": "boolean",
 						"default": true,
-						"description": "Push when a task finishes."
+						"description": "%config.push.onDone.description%"
 					},
 					"claudeTerminal.push.onAttention": {
 						"type": "boolean",
 						"default": true,
-						"description": "Push when Claude needs input."
+						"description": "%config.push.onAttention.description%"
 					},
 					"claudeTerminal.push.respectQuietHours": {
 						"type": "boolean",
 						"default": true,
-						"description": "No pushes during quiet hours."
+						"description": "%config.push.respectQuietHours.description%"
 					},
 					"claudeTerminal.push.ntfyServer": {
 						"type": "string",
 						"default": "https://ntfy.sh",
-						"description": "ntfy server URL.",
+						"description": "%config.push.ntfyServer.description%",
 						"scope": "machine"
 					},
 					"claudeTerminal.push.content": {
@@ -592,33 +594,33 @@
 						],
 						"default": "generic",
 						"enumDescriptions": [
-							"Only \"Claude finished\" / \"Claude needs your input\".",
-							"Also the project folder name.",
-							"Also the reply summary or the command awaiting approval (may expose code details on your lock screen)."
+							"%config.push.content.enumDescriptions.generic%",
+							"%config.push.content.enumDescriptions.project%",
+							"%config.push.content.enumDescriptions.full%"
 						],
-						"description": "How much detail phone notifications contain.",
+						"description": "%config.push.content.description%",
 						"scope": "machine"
 					}
 				}
 			},
 			{
-				"title": "Sessions & Usage",
+				"title": "%config.section.sessions-and-usage.title%",
 				"properties": {
 					"claudeTerminal.sessions.recentHours": {
 						"type": "number",
 						"default": 168,
 						"minimum": 1,
-						"description": "Show sessions active within this many hours."
+						"description": "%config.sessions.recentHours.description%"
 					},
 					"claudeTerminal.usage.showInStatusBar": {
 						"type": "boolean",
 						"default": true,
-						"description": "Show today's token usage in the status bar."
+						"description": "%config.usage.showInStatusBar.description%"
 					},
 					"claudeTerminal.usage.showCost": {
 						"type": "boolean",
 						"default": true,
-						"description": "Show an estimated cost at public API list prices, refreshed daily from usage.pricingUrl (unknown models are not priced)."
+						"description": "%config.usage.showCost.description%"
 					},
 					"claudeTerminal.usage.customPricing": {
 						"type": "object",
@@ -638,33 +640,33 @@
 								"output"
 							]
 						},
-						"markdownDescription": "USD per million tokens for models, matched by substring of the model id, e.g. `{\"my-model\": {\"input\": 3, \"output\": 15}}`. Overrides live and built-in prices."
+						"markdownDescription": "%config.usage.customPricing.markdownDescription%"
 					},
 					"claudeTerminal.usage.pricingUrl": {
 						"type": "string",
 						"default": "https://raw.githubusercontent.com/BerriAI/litellm/main/model_prices_and_context_window.json",
-						"markdownDescription": "Public price snapshot for the cost estimate (LiteLLM `model_prices_and_context_window.json` format). Only each vendor's official price for its own models is used; reseller, gateway and cloud prices are ignored. Downloaded at most once a day and cached; if it can't be reached, the last cached copy is used, then the built-in table. Leave empty to never download and use built-in prices only."
+						"markdownDescription": "%config.usage.pricingUrl.markdownDescription%"
 					},
 					"claudeTerminal.usage.showLimits": {
 						"type": "boolean",
 						"default": true,
-						"markdownDescription": "Show the plan limits (5-hour, weekly and per-model weekly windows such as Fable, with reset times) of the Claude subscription tokens (`sk-ant-oat…`) found in `~/.claude/settings.json` (`env`) and `~/.claude/.credentials.json`. Each check is one 1-token request per token to `api.anthropic.com` (Fable, so its own weekly limit is reported; Haiku if Fable is not available), the only place Anthropic reports these limits; it counts toward your usage like any request. Tokens are never logged or sent anywhere else."
+						"markdownDescription": "%config.usage.showLimits.markdownDescription%"
 					},
 					"claudeTerminal.usage.limitsRefreshMinutes": {
 						"type": "number",
 						"default": 15,
 						"minimum": 0,
-						"markdownDescription": "How often to re-check plan limits. `0` = only when you click the usage item."
+						"markdownDescription": "%config.usage.limitsRefreshMinutes.markdownDescription%"
 					}
 				}
 			},
 			{
-				"title": "Power",
+				"title": "%config.section.power.title%",
 				"properties": {
 					"claudeTerminal.power.keepAwake": {
 						"type": "boolean",
 						"default": true,
-						"markdownDescription": "Keep the computer awake while a Claude session is working: idle sleep is held off from the moment you send a prompt until Claude finishes, including background subagents, commands and Monitors it started (plus one minute, so back-to-back turns don't flap). The display can still turn off; sleeping manually or closing the lid is not affected. Uses the system's own tool — `SetThreadExecutionState` on Windows, `caffeinate -i` on macOS, `systemd-inhibit --what=idle` on Linux. Needs the Claude Code hooks."
+						"markdownDescription": "%config.power.keepAwake.markdownDescription%"
 					}
 				}
 			}

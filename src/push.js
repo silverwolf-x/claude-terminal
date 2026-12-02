@@ -1,5 +1,6 @@
 // Phone / remote push: ntfy or a generic webhook (which also covers Bark, Telegram, Slack… bridges).
 
+const l10n = require('./l10n');
 const PROVIDERS = ['ntfy', 'webhook'];
 
 /**
@@ -36,15 +37,18 @@ function buildPushRequest(cfg, n) {
 
 /** What a push says. 'generic' leaks nothing about the code; 'project' adds the folder name; 'full' adds the summary/command. */
 function shapeContent(mode, { kind, project, message }) {
-  const base = kind === 'attention' ? 'Claude needs your input' : 'Claude finished';
-  if (mode === 'full') return { title: project ? `${base} · ${project}` : base, message: message || base };
-  if (mode === 'project') return { title: project ? `${base} · ${project}` : base, message: kind === 'attention' ? 'Waiting for you in VS Code' : 'Task complete' };
-  return { title: base, message: kind === 'attention' ? 'Waiting for you in VS Code' : 'Task complete' };
+  const attention = kind === 'attention';
+  const base = attention ? l10n.t('Claude needs your input') : l10n.t('Claude finished');
+  const withProject = !project ? base : attention ? l10n.t('Claude needs your input · {0}', project) : l10n.t('Claude finished · {0}', project);
+  const generic = attention ? l10n.t('Waiting for you in VS Code') : l10n.t('Task complete');
+  if (mode === 'full') return { title: withProject, message: message || base };
+  if (mode === 'project') return { title: withProject, message: generic };
+  return { title: base, message: generic };
 }
 
 async function sendPush(cfg, n, fetchImpl = globalThis.fetch) {
   const req = buildPushRequest(cfg, n);
-  if (!req) throw new Error('Push is not configured (check provider settings).');
+  if (!req) throw new Error(l10n.t('Push is not configured (check provider settings).'));
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), 10000);
   try {

@@ -5,15 +5,18 @@
 // itself goes to Fable, so Fable is tried first and Haiku is the fallback.
 // Tokens are only ever sent to api.anthropic.com and never logged.
 
+const l10n = require('../l10n');
+
 const PROBE_URL = 'https://api.anthropic.com/v1/messages';
 /** Tried in order until one returns limit headers (a model may be retired or not on the plan). */
 const PROBE_MODELS = ['claude-fable-5-2', 'claude-haiku-4-5', 'claude-haiku-5-5'];
 const OAUTH_PREFIX = 'sk-ant-oat';
 const ACTIVE_ENV = 'CLAUDE_CODE_OAUTH_TOKEN';
 const UNIFIED = 'anthropic-ratelimit-unified-';
-const WINDOW_LABELS = {
-  '5h': '5 hours', '7d': 'Weekly', '7d_oi': 'Weekly · Fable', '7d_opus': 'Weekly · Opus', '7d_sonnet': 'Weekly · Sonnet', '7d_oauth_apps': 'Weekly · apps',
-};
+const windowLabels = () => ({
+  '5h': l10n.t('5 hours'), '7d': l10n.t('Weekly'), '7d_oi': l10n.t('Weekly · {0}', 'Fable'), '7d_opus': l10n.t('Weekly · {0}', 'Opus'),
+  '7d_sonnet': l10n.t('Weekly · {0}', 'Sonnet'), '7d_oauth_apps': l10n.t('Weekly · {0}', l10n.t('apps')),
+});
 
 /**
  * Subscription tokens Claude Code could use, in Claude Code's own order of precedence (the first one
@@ -52,7 +55,7 @@ function parseLimitHeaders(h) {
     if (!k.startsWith(UNIFIED)) continue;
     const m = /^(.+)-(utilization|reset|status)$/.exec(k.slice(UNIFIED.length));
     if (!m) continue;
-    const w = (windows[m[1]] = windows[m[1]] || { id: m[1], label: WINDOW_LABELS[m[1]] || m[1] });
+    const w = (windows[m[1]] = windows[m[1]] || { id: m[1], label: windowLabels()[m[1]] || m[1] });
     if (m[2] === 'utilization') w.utilization = Number(v);
     else if (m[2] === 'reset') w.resetAt = Number(v) * 1000;
     else w.status = v;
@@ -68,7 +71,7 @@ function parseLimitHeaders(h) {
 function errorText(status, body) {
   let msg = '';
   try { msg = JSON.parse(body)?.error?.message || ''; } catch {}
-  const what = status === 401 ? 'token invalid or expired' : status === 403 ? 'not allowed' : `HTTP ${status}`;
+  const what = status === 401 ? l10n.t('token invalid or expired') : status === 403 ? l10n.t('not allowed') : `HTTP ${status}`;
   return msg ? `${what}: ${msg.slice(0, 120)}` : what;
 }
 
@@ -101,7 +104,7 @@ async function probeLimits(token, { fetchImpl = globalThis.fetch, timeoutMs = 15
         }),
       });
     } catch (e) {
-      return { ok: false, error: e.name === 'AbortError' ? 'timed out' : `network error: ${e.message}`, checkedAt: now() };
+      return { ok: false, error: e.name === 'AbortError' ? l10n.t('timed out') : l10n.t('network error: {0}', e.message), checkedAt: now() };
     } finally {
       clearTimeout(timer);
     }
@@ -114,7 +117,7 @@ async function probeLimits(token, { fetchImpl = globalThis.fetch, timeoutMs = 15
     if (res.status === 401) break; // the token itself is bad: no other model will help
     // otherwise (model retired, not on this plan, a bare 429 …) try the next model
   }
-  return { ok: false, error: lastError || 'no limit information returned', checkedAt: now() };
+  return { ok: false, error: lastError || l10n.t('no limit information returned'), checkedAt: now() };
 }
 
 /** `██████████████░░░░░░` for 0.7 at width 20. */
@@ -127,19 +130,20 @@ function bar(fraction, width = 20) {
 /** "in 52m", "in 3h 5m", "in 4d 11h", "now". */
 function formatIn(at, now = Date.now()) {
   const m = Math.round((at - now) / 60000);
-  if (m <= 0) return 'now';
-  if (m < 60) return `in ${m}m`;
+  if (m <= 0) return l10n.t('now');
+  if (m < 60) return l10n.t('in {0}m', m);
   const h = Math.floor(m / 60);
-  if (h < 24) return `in ${h}h${m % 60 ? ` ${m % 60}m` : ''}`;
+  if (h < 24) return m % 60 ? l10n.t('in {0}h {1}m', h, m % 60) : l10n.t('in {0}h', h);
   const d = Math.floor(h / 24);
-  return `in ${d}d${h % 24 ? ` ${h % 24}h` : ''}`;
+  return h % 24 ? l10n.t('in {0}d {1}h', d, h % 24) : l10n.t('in {0}d', d);
 }
 
 /** Local clock time, with the weekday when it is not today: "18:00" / "Thu 07:00". */
 function formatAt(at, now = Date.now()) {
   const d = new Date(at);
-  const time = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-  return d.toDateString() === new Date(now).toDateString() ? time : `${d.toLocaleDateString([], { weekday: 'short' })} ${time}`;
+  const loc = l10n.locale();
+  const time = d.toLocaleTimeString(loc, { hour: '2-digit', minute: '2-digit' });
+  return d.toDateString() === new Date(now).toDateString() ? time : `${d.toLocaleDateString(loc, { weekday: 'short' })} ${time}`;
 }
 
 module.exports = { PROBE_MODELS, ACTIVE_ENV, findTokens, parseLimitHeaders, probeLimits, bar, formatIn, formatAt };

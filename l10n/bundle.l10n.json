@@ -1,0 +1,183 @@
+{
+	"Plan ready for review": "Plan ready for review",
+	"Question: {0}": "Question: {0}",
+	"Claude has a question": "Claude has a question",
+	"Claude needs your attention": "Claude needs your attention",
+	"5 hours": "5 hours",
+	"Weekly": "Weekly",
+	"Weekly · {0}": "Weekly · {0}",
+	"apps": "apps",
+	"token invalid or expired": "token invalid or expired",
+	"not allowed": "not allowed",
+	"timed out": "timed out",
+	"network error: {0}": "network error: {0}",
+	"no limit information returned": "no limit information returned",
+	"now": "now",
+	"in {0}m": "in {0}m",
+	"in {0}h {1}m": "in {0}h {1}m",
+	"in {0}h": "in {0}h",
+	"in {0}d {1}h": "in {0}d {1}h",
+	"in {0}d": "in {0}d",
+	"Claude Terminal alerts are already enabled.": "Claude Terminal alerts are already enabled.",
+	"Enable": "Enable",
+	"Enable Claude Terminal alerts?": "Enable Claude Terminal alerts?",
+	"Adds {0} hooks to {1}. A backup is saved next to it and your other settings and hooks are kept.": "Adds {0} hooks to {1}. A backup is saved next to it and your other settings and hooks are kept.",
+	"Could not update {0}: {1}": "Could not update {0}: {1}",
+	"Claude Terminal alerts enabled. Claude sessions that are already running pick them up after a restart.": "Claude Terminal alerts enabled. Claude sessions that are already running pick them up after a restart.",
+	"Claude Terminal hooks are not installed.": "Claude Terminal hooks are not installed.",
+	"Claude Terminal hooks removed. Alerts are off until you enable them again.": "Claude Terminal hooks removed. Alerts are off until you enable them again.",
+	"Update": "Update",
+	"Remove": "Remove",
+	"Claude Terminal: your alert hooks are from an older version.": "Claude Terminal: your alert hooks are from an older version.",
+	"Don't ask again": "Don't ask again",
+	"Claude Terminal needs Claude Code hooks to tell when Claude finishes or needs your input (adds hooks to ~/.claude/settings.json).": "Claude Terminal needs Claude Code hooks to tell when Claude finishes or needs your input (adds hooks to ~/.claude/settings.json).",
+	"Not now": "Not now",
+	"Claude Terminal: the \"{0}\" phone push was removed. Use ntfy, or a webhook (Bark and Telegram both accept one).": "Claude Terminal: the \"{0}\" phone push was removed. Use ntfy, or a webhook (Bark and Telegram both accept one).",
+	"Set Up Phone Notifications…": "Set Up Phone Notifications…",
+	"This session is open in a Claude terminal of another VS Code window.": "This session is open in a Claude terminal of another VS Code window.",
+	"This session was last running in a terminal Claude Terminal did not start (another app, or a plain VS Code terminal).": "This session was last running in a terminal Claude Terminal did not start (another app, or a plain VS Code terminal).",
+	"This session may still be running in a Claude terminal this window has not recognised yet.": "This session may still be running in a Claude terminal this window has not recognised yet.",
+	"This session was working moments ago.": "This session was working moments ago.",
+	"Resume Here Anyway": "Resume Here Anyway",
+	"Resuming it here as well would run the same session twice. Go back to where it runs, or resume here only if that one is closed.": "Resuming it here as well would run the same session twice. Go back to where it runs, or resume here only if that one is closed.",
+	"Claude is starting. The reference was copied — paste it ({0}) once Claude is ready.": "Claude is starting. The reference was copied — paste it ({0}) once Claude is ready.",
+	"Preview which alert? (sound, speech, desktop notification and push — as configured)": "Preview which alert? (sound, speech, desktop notification and push — as configured)",
+	"Claude needs your input · {0}": "Claude needs your input · {0}",
+	"Claude needs your input": "Claude needs your input",
+	"Claude finished · {0} ({1})": "Claude finished · {0} ({1})",
+	"Claude finished · {0}": "Claude finished · {0}",
+	"Claude finished ({0})": "Claude finished ({0})",
+	"Claude finished": "Claude finished",
+	"Task complete": "Task complete",
+	"Waiting for you": "Waiting for you",
+	"Claude Alerts": "Claude Alerts",
+	"Claude Do Not Disturb": "Claude Do Not Disturb",
+	"{0}: {1}": "{0}: {1}",
+	"Go to Claude": "Go to Claude",
+	"$(bell-dot) Claude needs input ({0})": "$(bell-dot) Claude needs input ({0})",
+	"$(bell-dot) Claude needs input": "$(bell-dot) Claude needs input",
+	"$(check-all) Claude finished ({0})": "$(check-all) Claude finished ({0})",
+	"$(check-all) Claude finished": "$(check-all) Claude finished",
+	"Click to jump there": "Click to jump there",
+	"{0} waiting for input": "{0} waiting for input",
+	"{0} finished": "{0} finished",
+	"$(warning) Claude alerts off": "$(warning) Claude alerts off",
+	"Claude Code hooks are not installed, so Claude Terminal cannot tell when Claude finishes or needs you. Click to install them.": "Claude Code hooks are not installed, so Claude Terminal cannot tell when Claude finishes or needs you. Click to install them.",
+	"Claude alerts muted — click to unmute": "Claude alerts muted — click to unmute",
+	"Quiet hours — sounds muted": "Quiet hours — sounds muted",
+	"Claude alerts on — click to mute": "Claude alerts on — click to mute",
+	"$(bell-slash) Claude alerts muted": "$(bell-slash) Claude alerts muted",
+	"$(bell) Claude alerts on": "$(bell) Claude alerts on",
+	"Claude finished (test)": "Claude finished (test)",
+	"Claude needs your input (test)": "Claude needs your input (test)",
+	"This is a test alert": "This is a test alert",
+	"Invalid Claude session id.": "Invalid Claude session id.",
+	"top level is not an object": "top level is not an object",
+	"Cannot parse {0}: {1}": "Cannot parse {0}: {1}",
+	"Waiting for you in VS Code": "Waiting for you in VS Code",
+	"Push is not configured (check provider settings).": "Push is not configured (check provider settings).",
+	"Test push sent via {0}.": "Test push sent via {0}.",
+	"Push failed: {0}": "Push failed: {0}",
+	"Free, no account. Install the ntfy app and subscribe to a private topic name.": "Free, no account. Install the ntfy app and subscribe to a private topic name.",
+	"POST JSON to any URL (Bark, Telegram, Slack/Discord/Feishu bridges, Home Assistant, …).": "POST JSON to any URL (Bark, Telegram, Slack/Discord/Feishu bridges, Home Assistant, …).",
+	"Turn off and forget credentials": "Turn off and forget credentials",
+	"Send alerts to your phone when you are away. Credentials are kept in VS Code secure storage.": "Send alerts to your phone when you are away. Credentials are kept in VS Code secure storage.",
+	"Phone notifications turned off and credentials removed.": "Phone notifications turned off and credentials removed.",
+	"ntfy topic — treat it like a password: anyone who knows it can read your alerts": "ntfy topic — treat it like a password: anyone who knows it can read your alerts",
+	"Webhook URL (receives POST JSON {0})": "Webhook URL (receives POST JSON {0})",
+	"Claude Terminal connected": "Claude Terminal connected",
+	"You will get alerts here when you are away.": "You will get alerts here when you are away.",
+	"Test push sent via {0}. Subscribe to the same topic in the ntfy app.": "Test push sent via {0}. Subscribe to the same topic in the ntfy app.",
+	"Test push failed: {0}": "Test push failed: {0}",
+	"Needs input/Session status": {
+		"message": "Needs input",
+		"comment": [
+			"Session status"
+		]
+	},
+	"Working/Session status": {
+		"message": "Working",
+		"comment": [
+			"Session status"
+		]
+	},
+	"Finished/Session status": {
+		"message": "Finished",
+		"comment": [
+			"Session status"
+		]
+	},
+	"Idle/Session status": {
+		"message": "Idle",
+		"comment": [
+			"Session status"
+		]
+	},
+	"$(terminal) open": "$(terminal) open",
+	"Open": "Open",
+	"$(pass-filled) Task finished": "$(pass-filled) Task finished",
+	"$(bell-dot) Needs your input": "$(bell-dot) Needs your input",
+	"Choose the sound for…": "Choose the sound for…",
+	"current/The sound now selected": {
+		"message": "current",
+		"comment": [
+			"The sound now selected"
+		]
+	},
+	"System default": "System default",
+	"$(file-media) Custom file…": "$(file-media) Custom file…",
+	"Arrow keys preview the sound, Enter selects": "Arrow keys preview the sound, Enter selects",
+	"Audio": "Audio",
+	"Input/Token kind": {
+		"message": "Input",
+		"comment": [
+			"Token kind"
+		]
+	},
+	"Output/Token kind": {
+		"message": "Output",
+		"comment": [
+			"Token kind"
+		]
+	},
+	"Cache read/Token kind": {
+		"message": "Cache read",
+		"comment": [
+			"Token kind"
+		]
+	},
+	"Cache write/Token kind": {
+		"message": "Cache write",
+		"comment": [
+			"Token kind"
+		]
+	},
+	"Claude Usage": "Claude Usage",
+	"{0} tokens": "{0} tokens",
+	"all on {0}": "all on {0}",
+	"{0} models": "{0} models",
+	"all sessions": "all sessions",
+	"{0} today": "{0} today",
+	"Tokens": "Tokens",
+	"Cost": "Cost",
+	"Share": "Share",
+	"Model": "Model",
+	"Plan limits": "Plan limits",
+	"checking…": "checking…",
+	"no Claude subscription token ({0}) in {1} or {2}.": "no Claude subscription token ({0}) in {1} or {2}.",
+	"(all {0} tokens)": "(all {0} tokens)",
+	"limit reached": "limit reached",
+	"Cost at API list prices (price list {0} {1}); subscriptions bill differently.": "Cost at API list prices (price list {0} {1}); subscriptions bill differently.",
+	"Cost at built-in API list prices; subscriptions bill differently.": "Cost at built-in API list prices; subscriptions bill differently.",
+	"{0} tokens from models without an official price are not priced.": "{0} tokens from models without an official price are not priced.",
+	"Limits checked {0} ($(check) = token in use).": "Limits checked {0} ($(check) = token in use).",
+	"Limits checked {0}.": "Limits checked {0}.",
+	"$(refresh) Refresh": "$(refresh) Refresh",
+	"{0}s": "{0}s",
+	"{0}m {1}s": "{0}m {1}s",
+	"{0}h {1}m": "{0}h {1}m",
+	"just now": "just now",
+	"{0}m ago": "{0}m ago",
+	"{0}h ago": "{0}h ago",
+	"{0}d ago": "{0}d ago"
+}

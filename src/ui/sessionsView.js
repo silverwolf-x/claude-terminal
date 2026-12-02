@@ -2,14 +2,15 @@
 const vscode = require('vscode');
 const path = require('path');
 const util = require('../util');
+const l10n = require('../l10n');
 
 const STALE_MS = 15 * 60 * 1000;
 
 const STATUS = {
-  attention: { icon: 'bell-dot', color: 'charts.red', label: 'Needs input', order: 0 },
-  running: { icon: 'loading~spin', color: 'charts.blue', label: 'Working', order: 1 },
-  done: { icon: 'pass-filled', color: 'charts.green', label: 'Finished', order: 2 },
-  idle: { icon: 'circle-outline', label: 'Idle', order: 3 },
+  attention: { icon: 'bell-dot', color: 'charts.red', label: () => l10n.t({ message: 'Needs input', comment: 'Session status' }), order: 0 },
+  running: { icon: 'loading~spin', color: 'charts.blue', label: () => l10n.t({ message: 'Working', comment: 'Session status' }), order: 1 },
+  done: { icon: 'pass-filled', color: 'charts.green', label: () => l10n.t({ message: 'Finished', comment: 'Session status' }), order: 2 },
+  idle: { icon: 'circle-outline', label: () => l10n.t({ message: 'Idle', comment: 'Session status' }), order: 3 },
 };
 
 class SessionsProvider {
@@ -53,7 +54,7 @@ class SessionsProvider {
     item.iconPath = new vscode.ThemeIcon(st.icon, st.color ? new vscode.ThemeColor(st.color) : undefined);
     item.description = [isPending(s.id) ? '●' : '', project, util.formatRelative(s.updatedAt)].filter(Boolean).join(' · ');
     const md = new vscode.MarkdownString(undefined, true);
-    md.appendMarkdown(`**${st.label}**${live ? ' · $(terminal) open' : ''}\n\n`);
+    md.appendMarkdown(`**${st.label()}**${live ? ` · ${l10n.t('$(terminal) open')}` : ''}\n\n`);
     if (s.message) { md.appendText(s.message); md.appendMarkdown('\n\n'); }
     if (s.cwd) {
       md.appendMarkdown('$(folder) ');
@@ -65,7 +66,7 @@ class SessionsProvider {
     md.appendText(s.id);
     item.tooltip = md;
     item.contextValue = live ? 'session.live' : 'session';
-    item.command = { command: 'claude-terminal.openSession', title: 'Open', arguments: [s.id] };
+    item.command = { command: 'claude-terminal.openSession', title: l10n.t('Open'), arguments: [s.id] };
     return item;
   }
 

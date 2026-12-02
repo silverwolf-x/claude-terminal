@@ -1,6 +1,7 @@
 // Safe read-modify-write for JSON settings files (e.g. ~/.claude/settings.json).
 const fs = require('fs');
 const path = require('path');
+const l10n = require('./l10n');
 
 function readRaw(file) {
   try { return fs.readFileSync(file, 'utf-8'); } catch (e) { if (e.code === 'ENOENT') return null; throw e; }
@@ -10,10 +11,10 @@ function parse(raw, file) {
   if (raw === null || raw.trim() === '') return {};
   try {
     const v = JSON.parse(raw);
-    if (!v || typeof v !== 'object' || Array.isArray(v)) throw new Error('top level is not an object');
+    if (!v || typeof v !== 'object' || Array.isArray(v)) throw new Error(l10n.t('top level is not an object'));
     return v;
   } catch (e) {
-    throw new Error(`Cannot parse ${file}: ${e.message}`, { cause: e });
+    throw new Error(l10n.t('Cannot parse {0}: {1}', file, e.message), { cause: e });
   }
 }
 

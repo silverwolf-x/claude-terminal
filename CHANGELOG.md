@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+- **Simplified Chinese.** The extension follows VS Code's display language: settings, commands, the Sessions view, status bar items, dialogs, notifications and phone pushes are translated, and times use that language's format. English stays the default for every other language. Voice announcements stay in English, because a system without a Chinese voice would read them garbled or not at all. To contribute a language, see *Translations* in the README.
+- **Fixed: on first launch, the Python extension's `& .venv\Scripts\Activate.ps1` ended up in Claude's prompt.** It types that line into every new terminal and, while it is still starting up, it arrived after Claude was already running. Claude terminals are now created hidden and shown right away, which makes the Python extension skip them. Nothing else about them changes.
+- **The Sessions view lists the last week by default** (`sessions.recentHours` is now 168, up from 24), so Friday's sessions are still there on Monday. The list still shows at most 50 sessions.
+
 ## 12.0.14
 - **Fixed: the computer could sleep while Claude was still working in the background.** Keep-awake let go 60 s after a turn ended even when a background subagent, background shell or Monitor was still running (for example right after a subagent handed back its report, or once a held "finished" alert fired). A session now counts as working until the last of its background tasks ends, for up to 4 hours without any sign of activity (background subagents' own transcripts count as activity). A subagent handing back its report no longer counts as you typing, so it no longer triggers a premature "finished" alert either. The screen may still turn off. On battery, Windows ends any keep-awake request after about 5 minutes; that is a Windows limit.
 - **Uninstalling also removes the `settings.json.claude-terminal-*.bak` backups** the extension took each time it edited `~/.claude/settings.json`. Other backups are left alone.

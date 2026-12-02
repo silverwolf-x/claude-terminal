@@ -2,6 +2,7 @@
 const vscode = require('vscode');
 const crypto = require('crypto');
 const push = require('../push');
+const l10n = require('../l10n');
 
 const SECRET_KEYS = ['ntfyTopic', 'ntfyToken', 'webhookUrl'];
 /** Credentials of providers removed in 3.0 — only ever deleted. */
@@ -78,10 +79,10 @@ class PushService {
   async sendTest(kind, title) {
     if (!this.enabled()) return;
     try {
-      await push.sendPush(this.config(), { title, message: 'This is a test alert', kind });
-      vscode.window.showInformationMessage(`Test push sent via ${this.cfg('push.provider')}.`);
+      await push.sendPush(this.config(), { title, message: l10n.t('This is a test alert'), kind });
+      vscode.window.showInformationMessage(l10n.t('Test push sent via {0}.', this.cfg('push.provider')));
     } catch (e) {
-      vscode.window.showErrorMessage(`Push failed: ${e.message}`);
+      vscode.window.showErrorMessage(l10n.t('Push failed: {0}', e.message));
     }
   }
 
@@ -92,10 +93,10 @@ class PushService {
   async setup() {
     const conf = vscode.workspace.getConfiguration('claudeTerminal.push');
     const p = await vscode.window.showQuickPick([
-      { label: 'ntfy', value: 'ntfy', detail: 'Free, no account. Install the ntfy app and subscribe to a private topic name.' },
-      { label: 'Webhook', value: 'webhook', detail: 'POST JSON to any URL (Bark, Telegram, Slack/Discord/Feishu bridges, Home Assistant, …).' },
-      { label: 'Turn off and forget credentials', value: 'none' },
-    ], { placeHolder: 'Send alerts to your phone when you are away. Credentials are kept in VS Code secure storage.' });
+      { label: 'ntfy', value: 'ntfy', detail: l10n.t('Free, no account. Install the ntfy app and subscribe to a private topic name.') },
+      { label: 'Webhook', value: 'webhook', detail: l10n.t('POST JSON to any URL (Bark, Telegram, Slack/Discord/Feishu bridges, Home Assistant, …).') },
+      { label: l10n.t('Turn off and forget credentials'), value: 'none' },
+    ], { placeHolder: l10n.t('Send alerts to your phone when you are away. Credentials are kept in VS Code secure storage.') });
     if (!p) return;
     const G = vscode.ConfigurationTarget.Global;
     const ask = (prompt, value, password = true) => vscode.window.showInputBox({ prompt, value, password, ignoreFocusOut: true });
@@ -105,27 +106,28 @@ class PushService {
       for (const k of [...SECRET_KEYS, ...LEGACY_SECRET_KEYS]) await this.storeSecret(k, '');
       await conf.update('provider', 'none', G);
       await this.load();
-      vscode.window.showInformationMessage('Phone notifications turned off and credentials removed.');
+      vscode.window.showInformationMessage(l10n.t('Phone notifications turned off and credentials removed.'));
       return;
     }
     if (p.value === 'ntfy') {
-      const topic = await ask('ntfy topic — treat it like a password: anyone who knows it can read your alerts',
+      const topic = await ask(l10n.t('ntfy topic — treat it like a password: anyone who knows it can read your alerts'),
         s.ntfyTopic || `claude-${crypto.randomBytes(9).toString('base64url')}`, false);
       if (!topic) return;
       await this.storeSecret('ntfyTopic', topic);
     } else if (p.value === 'webhook') {
-      const url = await ask('Webhook URL (receives POST JSON {title, message, kind})', s.webhookUrl);
+      const url = await ask(l10n.t('Webhook URL (receives POST JSON {0})', '{title, message, kind}'), s.webhookUrl);
       if (!url) return;
       await this.storeSecret('webhookUrl', url);
     }
     await this.load();
     await conf.update('provider', p.value, G);
     try {
-      await push.sendPush(this.config(), { title: 'Claude Terminal connected', message: 'You will get alerts here when you are away.', kind: 'done' });
-      const extra = p.value === 'ntfy' ? ' Subscribe to the same topic in the ntfy app.' : '';
-      vscode.window.showInformationMessage(`Test push sent via ${p.label}.${extra}`);
+      await push.sendPush(this.config(), { title: l10n.t('Claude Terminal connected'), message: l10n.t('You will get alerts here when you are away.'), kind: 'done' });
+      vscode.window.showInformationMessage(p.value === 'ntfy'
+        ? l10n.t('Test push sent via {0}. Subscribe to the same topic in the ntfy app.', p.label)
+        : l10n.t('Test push sent via {0}.', p.label));
     } catch (e) {
-      vscode.window.showErrorMessage(`Test push failed: ${e.message}`);
+      vscode.window.showErrorMessage(l10n.t('Test push failed: {0}', e.message));
     }
   }
 

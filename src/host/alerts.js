@@ -5,6 +5,7 @@ const vscode = require('vscode');
 const fs = require('fs');
 const path = require('path');
 const util = require('../util');
+const l10n = require('../l10n');
 const sound = require('../sound');
 const desktopNotify = require('../core/desktopNotify');
 const claims = require('../claims');
@@ -13,6 +14,25 @@ const MIN_SOUND_GAP_MS = 1500;
 /** Windows that don't own the session's terminal let the owner claim the event first. */
 const NON_OWNER_CLAIM_DELAY_MS = 700;
 const DEFAULT_BACKGROUND_DELAY_S = 180;
+/** Title of an alert's notification, bell tooltip and popup. */
+function alertTitle(kind, project, duration) {
+  if (kind !== 'done') return project ? l10n.t('Claude needs your input · {0}', project) : l10n.t('Claude needs your input');
+  if (project && duration) return l10n.t('Claude finished · {0} ({1})', project, duration);
+  if (project) return l10n.t('Claude finished · {0}', project);
+  if (duration) return l10n.t('Claude finished ({0})', duration);
+  return l10n.t('Claude finished');
+}
+
+/** Message of an alert that carries none of its own (or whose details are hidden). */
+function defaultMessage(kind) {
+  return kind === 'done' ? l10n.t('Task complete') : l10n.t('Waiting for you');
+}
+
+/** Always English: see speak(). */
+function spokenPhrase(kind, project) {
+  return `${kind === 'done' ? 'Claude finished' : 'Claude needs your input'}${project ? ' in ' + project : ''}`;
+}
+
 class Alerts {
   /**
    * @param {{
@@ -38,10 +58,10 @@ class Alerts {
     this.toasts = new Set();
 
     this.bell = vscode.window.createStatusBarItem('claudeTerminal.bell', vscode.StatusBarAlignment.Right, 1000);
-    this.bell.name = 'Claude Alerts';
+    this.bell.name = l10n.t('Claude Alerts');
     this.bell.command = 'claude-terminal.focusClaude';
     this.mute = vscode.window.createStatusBarItem('claudeTerminal.dnd', vscode.StatusBarAlignment.Right, 999);
-    this.mute.name = 'Claude Do Not Disturb';
+    this.mute.name = l10n.t('Claude Do Not Disturb');
     this.treeView = null;
   }
 
@@ -78,7 +98,10 @@ class Alerts {
     else oneOff();
   }
 
-  /** Speech always runs in Windows PowerShell: System.Speech hangs in pwsh 7. */
+  /**
+   * Speech always runs in Windows PowerShell: System.Speech hangs in pwsh 7. The phrase stays English
+   * whatever the display language: a translated one is garbled or silent without a matching voice.
+   */
   speak(text) {
     this.dispatch('Speech', () => ({ op: 'speak', text }), () => sound.buildSpeakCommand(process.platform, text));
   }
@@ -157,10 +180,8 @@ class Alerts {
 
     const project = info.project || (s?.cwd ? path.basename(s.cwd) : '');
     const duration = info.durationMs !== undefined ? util.formatDuration(info.durationMs) : '';
-    const title = kind === 'done'
-      ? `Claude finished${project ? ` · ${project}` : ''}${duration ? ` (${duration})` : ''}`
-      : `Claude needs your input${project ? ` · ${project}` : ''}`;
-    const message = info.message || (kind === 'done' ? 'Task complete' : 'Waiting for you');
+    const title = alertTitle(kind, project, duration);
+    const message = info.message || defaultMessage(kind);
     this.log.info(`Alert: ${kind}${project ? ` · ${project}` : ''}${owner ? '' : ' (handled by another window)'}`);
     // Only the window that speaks for the alert keeps it: a bell here for a session another window
     // runs would lead nowhere (no terminal to show, and resuming would run the session twice).
@@ -171,16 +192,15 @@ class Alerts {
     if (!this.isQuiet()) {
       const played = !!this.cfg('sound.enabled') && this.playSound(kind);
       if (this.cfg('sound.speak')) {
-        const phrase = `${kind === 'done' ? 'Claude finished' : 'Claude needs your input'}${project ? ' in ' + project : ''}`;
-        this.later(() => this.speak(phrase), 600);
+        this.later(() => this.speak(spokenPhrase(kind, project)), 600);
       }
       if (this.cfg('notification.systemNotification') && !vscode.window.state.focused) {
-        const body = this.cfg('notification.showDetails') ? message : (kind === 'done' ? 'Task complete' : 'Waiting for you');
+        const body = this.cfg('notification.showDetails') ? message : defaultMessage(kind);
         this.notifyDesktop(sid, title, body, played);
       }
       if (this.cfg('notification.showMessage')) {
         const show = kind === 'attention' ? vscode.window.showWarningMessage : vscode.window.showInformationMessage;
-        Promise.resolve(show(`${title}: ${message}`, 'Go to Claude'))
+        Promise.resolve(show(l10n.t('{0}: {1}', title, message), l10n.t('Go to Claude')))
           .then((a) => { if (a) return this.openSession(sid); })
           .catch((e) => this.log.error(String(e)));
       }
@@ -284,9 +304,10 @@ class Alerts {
     if (!items.length || !show) {
       this.bell.hide();
     } else {
+      const n = items.length;
       this.bell.text = attention
-        ? `$(bell-dot) Claude needs input${items.length > 1 ? ` (${items.length})` : ''}`
-        : `$(check-all) Claude finished${items.length > 1 ? ` (${items.length})` : ''}`;
+        ? (n > 1 ? l10n.t('$(bell-dot) Claude needs input ({0})', n) : l10n.t('$(bell-dot) Claude needs input'))
+        : (n > 1 ? l10n.t('$(check-all) Claude finished ({0})', n) : l10n.t('$(check-all) Claude finished'));
       this.bell.backgroundColor = new vscode.ThemeColor(attention ? 'statusBarItem.errorBackground' : 'statusBarItem.warningBackground');
       const md = new vscode.MarkdownString();
       for (const p of items) {
@@ -296,20 +317,20 @@ class Alerts {
         md.appendText(p.message);
         md.appendMarkdown('\n\n');
       }
-      md.appendMarkdown('_Click to jump there_');
+      md.appendMarkdown(`_${l10n.t('Click to jump there')}_`);
       this.bell.tooltip = md;
       this.bell.show();
     }
     if (this.treeView) {
-      this.treeView.badge = items.length && show ? { value: items.length, tooltip: attention ? `${attention} waiting for input` : `${items.length} finished` } : undefined;
+      this.treeView.badge = items.length && show ? { value: items.length, tooltip: attention ? l10n.t('{0} waiting for input', attention) : l10n.t('{0} finished', items.length) } : undefined;
     }
   }
 
   /** Mute button; doubles as the "alerts are off — install hooks" warning. */
   updateMute() {
     if (this.hookState === 'none') {
-      this.mute.text = '$(warning) Claude alerts off';
-      this.mute.tooltip = 'Claude Code hooks are not installed, so Claude Terminal cannot tell when Claude finishes or needs you. Click to install them.';
+      this.mute.text = l10n.t('$(warning) Claude alerts off');
+      this.mute.tooltip = l10n.t('Claude Code hooks are not installed, so Claude Terminal cannot tell when Claude finishes or needs you. Click to install them.');
       this.mute.command = 'claude-terminal.installHooks';
       this.mute.show();
       return;
@@ -317,7 +338,7 @@ class Alerts {
     const dnd = this.isDnd();
     const quietNow = util.inQuietHours(this.cfg('notification.quietHours'));
     this.mute.text = dnd ? '$(bell-slash)' : quietNow ? '$(bell-slash-dot)' : '$(bell)';
-    this.mute.tooltip = dnd ? 'Claude alerts muted — click to unmute' : quietNow ? 'Quiet hours — sounds muted' : 'Claude alerts on — click to mute';
+    this.mute.tooltip = dnd ? l10n.t('Claude alerts muted — click to unmute') : quietNow ? l10n.t('Quiet hours — sounds muted') : l10n.t('Claude alerts on — click to mute');
     this.mute.command = 'claude-terminal.toggleDnd';
     if (this.cfg('notification.showDndToggle')) this.mute.show(); else this.mute.hide();
   }
@@ -327,14 +348,14 @@ class Alerts {
     await this.ctx.globalState.update('dnd', next);
     if (next) { this.push.cancelAll(); clearTimeout(this.repeatTimer); }
     this.updateMute();
-    vscode.window.setStatusBarMessage(next ? '$(bell-slash) Claude alerts muted' : '$(bell) Claude alerts on', 2500);
+    vscode.window.setStatusBarMessage(next ? l10n.t('$(bell-slash) Claude alerts muted') : l10n.t('$(bell) Claude alerts on'), 2500);
   }
 
   async test(kind) {
     this.playSound(kind, true);
-    const title = kind === 'done' ? 'Claude finished (test)' : 'Claude needs your input (test)';
-    if (this.cfg('sound.speak')) this.later(() => this.speak(title), 600);
-    if (this.cfg('notification.systemNotification')) this.notifyDesktop(undefined, title, 'This is a test alert');
+    const title = kind === 'done' ? l10n.t('Claude finished (test)') : l10n.t('Claude needs your input (test)');
+    if (this.cfg('sound.speak')) this.later(() => this.speak(`${spokenPhrase(kind)} (test)`), 600);
+    if (this.cfg('notification.systemNotification')) this.notifyDesktop(undefined, title, l10n.t('This is a test alert'));
     await this.push.sendTest(kind, title);
   }
 

@@ -1,6 +1,7 @@
 // Pure interpretation of Claude Code hook events: what one event means for its session and which
 // alert (if any) it raises. No I/O, no timers, no vscode — the host applies the result.
 const { summarize } = require('../util');
+const l10n = require('../l10n');
 
 /** Tools whose call means Claude is waiting for the user (question / plan review). */
 const ASK_TOOLS = ['AskUserQuestion', 'ExitPlanMode'];
@@ -26,10 +27,10 @@ function runningBackgroundTasks(ev) {
 }
 
 function askMessage(ev) {
-  if (ev.tool_name === 'ExitPlanMode') return 'Plan ready for review';
+  if (ev.tool_name === 'ExitPlanMode') return l10n.t('Plan ready for review');
   const i = ev.tool_input || {};
   const q = i.questions?.[0]?.question || i.question;
-  return q ? summarize('Question: ' + q) : 'Claude has a question';
+  return q ? summarize(l10n.t('Question: {0}', q)) : l10n.t('Claude has a question');
 }
 
 /**
@@ -121,7 +122,7 @@ function reduce(turn, ev, now) {
       if (turn.waiting === 'ask') return { status: 'attention' };
       turn.waiting = 'permission';
       turn.waitingAt = now;
-      return { status: 'attention', alert: { kind: 'attention', message: summarize(ev.message || 'Claude needs your attention') } };
+      return { status: 'attention', alert: { kind: 'attention', message: summarize(ev.message || l10n.t('Claude needs your attention')) } };
     }
 
     case 'PreToolUse':

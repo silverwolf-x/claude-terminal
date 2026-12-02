@@ -1,5 +1,6 @@
 const fs = require('fs');
 const path = require('path');
+const l10n = require('./l10n');
 
 const realCache = new Map();
 
@@ -30,10 +31,10 @@ function summarize(s, max = 90) {
 function formatDuration(ms) {
   if (!Number.isFinite(ms) || ms < 0) return '';
   const s = Math.round(ms / 1000);
-  if (s < 60) return `${s}s`;
+  if (s < 60) return l10n.t('{0}s', s);
   const m = Math.floor(s / 60);
-  if (m < 60) return `${m}m ${s % 60}s`;
-  return `${Math.floor(m / 60)}h ${m % 60}m`;
+  if (m < 60) return l10n.t('{0}m {1}s', m, s % 60);
+  return l10n.t('{0}h {1}m', Math.floor(m / 60), m % 60);
 }
 
 function formatTokens(n) {
@@ -45,10 +46,10 @@ function formatTokens(n) {
 
 function formatRelative(ts, now = Date.now()) {
   const s = Math.max(0, Math.round((now - ts) / 1000));
-  if (s < 60) return 'just now';
-  if (s < 3600) return `${Math.floor(s / 60)}m ago`;
-  if (s < 86400) return `${Math.floor(s / 3600)}h ago`;
-  return `${Math.floor(s / 86400)}d ago`;
+  if (s < 60) return l10n.t('just now');
+  if (s < 3600) return l10n.t('{0}m ago', Math.floor(s / 60));
+  if (s < 86400) return l10n.t('{0}h ago', Math.floor(s / 3600));
+  return l10n.t('{0}d ago', Math.floor(s / 86400));
 }
 
 /** "22:00-08:00" -> {start, end} in minutes, or null */

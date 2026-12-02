@@ -86,6 +86,16 @@ git tag v12.0.3 && git push origin v12.0.3
 
 The Release workflow checks that the tag matches `package.json`, runs the full test suite, and publishes a GitHub Release. The release has the `.vsix` attached and that version's changelog as its notes.
 
+### Translations
+
+The UI follows VS Code's display language. English is the source; Simplified Chinese ships with the extension.
+
+- **Settings, commands and views:** the English text is in `package.nls.json`, and each translation is in `package.nls.<locale>.json` (for example `package.nls.zh-cn.json`).
+- **Messages shown at runtime:** written in the code as `l10n.t('English text')`. `npm run l10n:export` collects them into `l10n/bundle.l10n.json`, and each translation is in `l10n/bundle.l10n.<locale>.json`. The English text is the key; `{0}` stands for a value filled in at runtime.
+- **Adding a language:** copy both English files under the locale's name and translate the values. Keep every `{0}`, `$(icon)`, `` `code` ``, `#setting#` and `[link](command:…)` as they are.
+
+`npm run check` fails when a string has no translation, a translation drops one of those tokens, or `l10n/bundle.l10n.json` no longer matches the code. Voice announcements (`sound.speak`) stay in English, because a system without a voice for the display language would read them garbled or not at all.
+
 
 ## License
 
