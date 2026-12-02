@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 12.0.14
 - **Fixed: the computer could sleep while Claude was still working in the background.** Keep-awake let go 60 s after a turn ended even when a background subagent, background shell or Monitor was still running (for example right after a subagent handed back its report, or once a held "finished" alert fired). A session now counts as working until the last of its background tasks ends, for up to 4 hours without any sign of activity (background subagents' own transcripts count as activity). A subagent handing back its report no longer counts as you typing, so it no longer triggers a premature "finished" alert either. The screen may still turn off. On battery, Windows ends any keep-awake request after about 5 minutes; that is a Windows limit.
 - **Uninstalling also removes the `settings.json.claude-terminal-*.bak` backups** the extension took each time it edited `~/.claude/settings.json`. Other backups are left alone.
 - Cleaner shutdown: pending speech and the start-up prompt are cancelled when the extension stops, and the shared focus timestamp is only written when phone push waits until you are away.

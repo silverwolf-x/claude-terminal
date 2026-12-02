@@ -3,7 +3,7 @@
 	"displayName": "Claude Terminal",
 	"publisher": "cjnoname",
 	"description": "Run Claude Code CLI in the editor with one shortcut. Get sound, desktop and phone alerts when Claude finishes or waits for your input, from Claude Code hooks. Session list and usage stats included.",
-	"version": "12.0.13",
+	"version": "12.0.14",
 	"icon": "icon.png",
 	"license": "MIT",
 	"repository": {
