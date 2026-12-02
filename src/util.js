@@ -111,10 +111,22 @@ function onWindowsPath(name, env, exists) {
   return false;
 }
 
+/** PowerShell's normal start-up profiles, dot-sourced in this order once Claude has exited. */
+const PS_PROFILES = 'foreach ($ctProfile in $PROFILE.AllUsersAllHosts, $PROFILE.AllUsersCurrentHost, $PROFILE.CurrentUserAllHosts, $PROFILE.CurrentUserCurrentHost) '
+  + '{ if (Test-Path -LiteralPath $ctProfile) { . $ctProfile } }; Remove-Variable ctProfile -ErrorAction Ignore';
+
 /**
- * Windows "fast launch": start Claude straight from cmd.exe instead of typing into the default shell,
- * which first loads the user's profile and VS Code's shell integration (~0.6–0.9 s measured). When
- * Claude exits, the default shell starts in its place, so the terminal stays usable as before.
+ * Windows "fast launch": start Claude before the default shell's profile and VS Code's shell
+ * integration load (~0.6–0.9 s measured). When Claude exits, the default shell carries on in the same
+ * terminal. The terminal's root process is chosen so that VS Code's "running processes" check (used by
+ * `terminal.integrated.confirmOnExit: hasChildProcesses`) sees Claude while it runs and nothing once
+ * it has exited:
+ * - PowerShell is the root itself (started without its profile, ~0.15 s), runs Claude through cmd
+ *   (`claude` would resolve to an npm .ps1 shim that a Restricted execution policy refuses), then
+ *   loads the profiles.
+ * - cmd is the root itself and stays open (/k).
+ * - Anything else (Git Bash, ...) runs under cmd: VS Code ignores a single `bash` child, and Git Bash's
+ *   bin\bash.exe is only a launcher, so making it the root would hide a running Claude.
  * Returns null (= type into the default shell as usual) whenever cmd could get it wrong: cmd
  * metacharacters in the command line, a command cmd cannot find (a PowerShell alias or function, or a
  * PATH entry only the profile adds), no known default shell, or a UNC working directory (cmd cannot
@@ -126,13 +138,35 @@ function fastLaunchSpec({ line, cwd = '', shell, comspec, env, exists }) {
   if (!line || /[&|<>^%"()!]/.test(line) || !shell || /["%]/.test(shell)) return null;
   if (/^[\\/]{2}/.test(cwd)) return null;
   if (!onWindowsPath(line.split(/\s+/)[0], env, exists)) return null;
-  // /s: cmd strips only the outermost quotes and runs the rest as written. One string: VS Code passes
-  // it verbatim on Windows instead of re-quoting each argument.
-  return { shellPath: comspec || 'C:\\Windows\\System32\\cmd.exe', shellArgs: `/d /s /c "${line} & "${shell}""` };
+  const cmd = comspec || 'C:\\Windows\\System32\\cmd.exe';
+  const name = path.win32.basename(shell).toLowerCase();
+  // One string each: VS Code passes it verbatim on Windows instead of re-quoting each argument.
+  if (name === 'pwsh.exe' || name === 'powershell.exe') {
+    if (/['`$]/.test(line + cmd)) return null; // they go inside PowerShell single quotes
+    return { shellPath: shell, shellArgs: `-NoLogo -NoProfile -NoExit -Command "try { & '${cmd}' /d /s /c '${line}' } finally { ${PS_PROFILES} }"` };
+  }
+  if (name === 'cmd.exe') return { shellPath: shell, shellArgs: `/s /k "${line}"` };
+  // /s: cmd strips only the outermost quotes and runs the rest as written.
+  const login = name === 'bash.exe' ? ' --login -i' : '';
+  return { shellPath: cmd, shellArgs: `/d /s /c "${line} & "${shell}"${login}"` };
+}
+
+/**
+ * Git Bash without fast launch: VS Code would start bin\bash.exe, a launcher whose only child is the
+ * real bash, and it ignores a single `bash` child, so a running Claude would never count as running.
+ * Start the real usr\bin\bash.exe instead, with what the launcher sets up.
+ * @param {{shell?: string, env: Record<string, string|undefined>, exists: (p: string) => boolean}} o
+ * @returns {{shellPath: string, shellArgs: string[], env: Record<string, string>} | null}
+ */
+function gitBashSpec({ shell, env, exists }) {
+  if (!shell || !/[\\/]bin[\\/]bash\.exe$/i.test(shell) || /[\\/]usr[\\/]bin[\\/]bash\.exe$/i.test(shell)) return null;
+  const real = path.win32.join(path.win32.dirname(path.win32.dirname(shell)), 'usr', 'bin', 'bash.exe');
+  if (!exists(real)) return null;
+  return { shellPath: real, shellArgs: ['--login'], env: { MSYSTEM: env.MSYSTEM || 'MINGW64', CHERE_INVOKING: '1' } };
 }
 
 module.exports = {
   summarize, formatDuration, formatTokens, formatRelative,
   parseQuietHours, inQuietHours, encodeProjectDir, projectDirMatches, realPath, normalizePath, isPathInside,
-  fastLaunchSpec,
+  fastLaunchSpec, gitBashSpec,
 };

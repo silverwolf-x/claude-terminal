@@ -200,20 +200,47 @@ test('Git Bash is found only where Claude Code would look (explicit path, or bes
   assert.strictEqual(hooks.findGitBash({ env: { PATH: 'C:\\tools' }, exists: (p) => p === 'C:\\tools\\git.exe' }), '', 'git without bash beside it');
 });
 
-test('Windows fast launch runs Claude from cmd, then the default shell; falls back whenever cmd could get it wrong', () => {
+test('Windows fast launch runs Claude before the default shell, which stays the root or follows cmd; falls back whenever cmd could get it wrong', () => {
   const files = new Set(['d:\\node\\claude.cmd', 'c:\\bin\\my-claude.exe']); // compared lower-case, as Windows does
   const env = { Path: 'C:\\Windows;D:\\node', PATHEXT: '.COM;.EXE;.BAT;.CMD' };
-  const o = (line, extra = {}) => util.fastLaunchSpec({ line, shell: 'C:\\Program Files\\PowerShell\\7\\pwsh.exe', comspec: 'C:\\WINDOWS\\system32\\cmd.exe', env, exists: (p) => files.has(p.toLowerCase()), ...extra });
-  assert.deepStrictEqual(o('claude --resume abc-123'), {
-    shellPath: 'C:\\WINDOWS\\system32\\cmd.exe',
-    shellArgs: '/d /s /c "claude --resume abc-123 & "C:\\Program Files\\PowerShell\\7\\pwsh.exe""',
+  const PWSH = 'C:\\Program Files\\PowerShell\\7\\pwsh.exe';
+  const CMD = 'C:\\WINDOWS\\system32\\cmd.exe';
+  const o = (line, extra = {}) => util.fastLaunchSpec({ line, shell: PWSH, comspec: CMD, env, exists: (p) => files.has(p.toLowerCase()), ...extra });
+  // PowerShell is the root (nothing running once Claude exits), skips its profile until then, runs Claude through cmd.
+  const ps = o('claude --resume abc-123');
+  assert.strictEqual(ps.shellPath, PWSH);
+  assert.ok(ps.shellArgs.startsWith(`-NoLogo -NoProfile -NoExit -Command "try { & '${CMD}' /d /s /c 'claude --resume abc-123' } finally { foreach ($ctProfile in $PROFILE.AllUsersAllHosts, `), ps.shellArgs);
+  assert.ok(ps.shellArgs.endsWith('Remove-Variable ctProfile -ErrorAction Ignore }"'), ps.shellArgs);
+  assert.strictEqual(o('claude', { shell: 'C:\\WINDOWS\\System32\\WindowsPowerShell\\v1.0\\powershell.exe' }).shellPath, 'C:\\WINDOWS\\System32\\WindowsPowerShell\\v1.0\\powershell.exe');
+  for (const bad of ["claude --name it's", 'claude $x', 'claude `x']) assert.strictEqual(o(bad), null, `${bad}: inside PowerShell single quotes`);
+  // cmd stays open as itself.
+  assert.deepStrictEqual(o('claude', { shell: CMD }), { shellPath: CMD, shellArgs: '/s /k "claude"' });
+  // Git Bash (and any other shell) follows cmd: a lone bash child is ignored by VS Code, so it must not be the root.
+  assert.deepStrictEqual(o('claude', { shell: 'C:\\Program Files\\Git\\bin\\bash.exe' }), {
+    shellPath: CMD,
+    shellArgs: '/d /s /c "claude & "C:\\Program Files\\Git\\bin\\bash.exe" --login -i"',
   });
+  assert.deepStrictEqual(o("claude --name it's", { shell: 'C:\\tools\\nu.exe' }), { shellPath: CMD, shellArgs: '/d /s /c "claude --name it\'s & "C:\\tools\\nu.exe""' });
   assert.ok(o('C:\\bin\\my-claude --model opus'), 'an absolute path to a program');
   assert.strictEqual(o('cc'), null, 'not on PATH: maybe a PowerShell alias or function');
   for (const bad of ['claude & calc', 'claude --x "a b"', 'claude %USERPROFILE%', 'claude | more', 'claude ^x', 'claude (x)']) assert.strictEqual(o(bad), null, bad);
   assert.strictEqual(o('claude', { shell: '' }), null, 'no default shell known');
   assert.strictEqual(o('claude', { cwd: '\\\\wsl$\\Ubuntu\\home\\me' }), null, 'cmd cannot start in a UNC folder');
   assert.ok(o('claude', { cwd: 'E:\\proj' }));
+});
+
+test('Git Bash without fast launch starts the real bash, so a running Claude counts as running', () => {
+  const g = (shell, exists = () => true, env = {}) => util.gitBashSpec({ shell, env, exists });
+  assert.deepStrictEqual(g('C:\\Program Files\\Git\\bin\\bash.exe'), {
+    shellPath: 'C:\\Program Files\\Git\\usr\\bin\\bash.exe',
+    shellArgs: ['--login'],
+    env: { MSYSTEM: 'MINGW64', CHERE_INVOKING: '1' },
+  });
+  assert.strictEqual(g('C:\\Program Files\\Git\\bin\\bash.exe', () => true, { MSYSTEM: 'UCRT64' }).env.MSYSTEM, 'UCRT64');
+  assert.strictEqual(g('C:\\WINDOWS\\System32\\bash.exe', () => false), null, 'WSL bash');
+  assert.strictEqual(g('C:\\Program Files\\Git\\usr\\bin\\bash.exe'), null, 'already the real bash');
+  assert.strictEqual(g('C:\\Program Files\\PowerShell\\7\\pwsh.exe'), null);
+  assert.strictEqual(g(undefined), null);
 });
 
 test('malformed hooks sections do not crash', () => {

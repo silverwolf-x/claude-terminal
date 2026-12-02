@@ -170,13 +170,15 @@ class Terminals {
     const fast = this.platform === 'win32' && this.cfg('terminal.fastLaunch')
       ? util.fastLaunchSpec({ line, cwd: dir, shell: vscode.env.shell, comspec: process.env.ComSpec, env: process.env, exists: (p) => fs.existsSync(p) })
       : null;
+    const bash = !fast && this.platform === 'win32' ? util.gitBashSpec({ shell: vscode.env.shell, env: process.env, exists: (p) => fs.existsSync(p) }) : null;
     const t = vscode.window.createTerminal({
       name: this.uniqueName(),
       location: this.location(),
       iconPath: vscode.Uri.joinPath(this.ctx.extensionUri, 'media', 'terminal.svg'),
       cwd: dir,
-      env: { [ENV_TID]: id },
       ...(fast || {}),
+      ...(bash ? { shellPath: bash.shellPath, shellArgs: bash.shellArgs } : {}),
+      env: { ...bash?.env, [ENV_TID]: id },
     });
     this.adopt(t, id, dir);
     this.lastActive = t;
