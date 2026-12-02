@@ -18,6 +18,12 @@ function cleanup(home = os.homedir()) {
   for (const dir of [hooks.HOOK_MARKER, 'claude-terminal-state']) {
     try { fs.rmSync(path.join(claudeDir, dir), { recursive: true, force: true }); } catch {}
   }
+  // The settings.json backups taken each time we edited it (jsonFile.updateJsonFileAtomic): only ours.
+  try {
+    for (const n of fs.readdirSync(claudeDir)) {
+      if (n.startsWith('settings.json.claude-terminal-') && n.endsWith('.bak')) fs.rmSync(path.join(claudeDir, n), { force: true });
+    }
+  } catch {}
 }
 
 if (require.main === module) cleanup();
