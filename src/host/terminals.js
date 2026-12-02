@@ -179,6 +179,10 @@ class Terminals {
       ...(fast || {}),
       ...(bash ? { shellPath: bash.shellPath, shellArgs: bash.shellArgs } : {}),
       env: { ...bash?.env, [ENV_TID]: id },
+      // The Python extension types `& .venv\Scripts\Activate.ps1` into every new terminal it sees,
+      // late on first launch, so it lands in Claude's prompt. It skips hideFromUser terminals; the
+      // show() below surfaces this one at its location as usual.
+      hideFromUser: true,
     });
     this.adopt(t, id, dir);
     this.lastActive = t;
