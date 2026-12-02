@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 12.0.13
 - **VS Code asks before stopping a running Claude.** Closing the window, quitting, or opening another folder in the same window now asks for confirmation while Claude is running in a terminal, like the official extension does for its chat sessions. VS Code gives extensions no way to veto a shutdown, so this turns on VS Code's own `terminal.integrated.confirmOnExit: hasChildProcesses` by default. It also asks for other terminals that are running a program. Reloading the window does not ask, because terminals survive a reload (unless `terminal.integrated.enablePersistentSessions` is off). Your own value for the setting still wins; set it to `never` to turn this off. A Claude terminal no longer counts once Claude has exited:
 - **Windows `fastLaunch`: PowerShell and cmd now host Claude themselves** instead of opening after it under `cmd.exe`, so an idle terminal no longer asks. PowerShell starts without its profile, runs Claude, then loads your profiles as a normal start would (about 0.15 s slower than before, still about 0.4 s faster than without `fastLaunch`). Git Bash keeps the `cmd.exe` launch (VS Code would not see Claude under Git Bash's launcher) and now opens as a login shell (`--login -i`), like VS Code's own Git Bash profile.
 - **Windows Git Bash without `fastLaunch`** starts the real `usr\bin\bash.exe`, so VS Code sees a running Claude and asks before closing.
