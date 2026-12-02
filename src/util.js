@@ -158,11 +158,17 @@ function fastLaunchSpec({ line, cwd = '', shell, comspec, env, exists }) {
  * @param {{shell?: string, env: Record<string, string|undefined>, exists: (p: string) => boolean}} o
  * @returns {{shellPath: string, shellArgs: string[], env: Record<string, string>} | null}
  */
+const GIT_SYSTEMS = ['UCRT64', 'MINGW64', 'CLANGARM64', 'MINGW32'];
+
 function gitBashSpec({ shell, env, exists }) {
   if (!shell || !/[\\/]bin[\\/]bash\.exe$/i.test(shell) || /[\\/]usr[\\/]bin[\\/]bash\.exe$/i.test(shell)) return null;
-  const real = path.win32.join(path.win32.dirname(path.win32.dirname(shell)), 'usr', 'bin', 'bash.exe');
+  const root = path.win32.dirname(path.win32.dirname(shell));
+  const real = path.win32.join(root, 'usr', 'bin', 'bash.exe');
   if (!exists(real)) return null;
-  return { shellPath: real, shellArgs: ['--login'], env: { MSYSTEM: env.MSYSTEM || 'MINGW64', CHERE_INVOKING: '1' } };
+  // The launcher picks the environment its git was built for (newer installs: UCRT64), which decides PATH.
+  const sys = env.MSYSTEM || GIT_SYSTEMS.find((s) => exists(path.win32.join(root, s.toLowerCase(), 'bin', 'git.exe')));
+  if (!sys) return null;
+  return { shellPath: real, shellArgs: ['--login'], env: { MSYSTEM: sys, CHERE_INVOKING: '1' } };
 }
 
 module.exports = {

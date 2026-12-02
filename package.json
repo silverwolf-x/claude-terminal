@@ -364,7 +364,7 @@
 					"claudeTerminal.terminal.fastLaunch": {
 						"type": "boolean",
 						"default": true,
-						"markdownDescription": "Windows only: start Claude directly from `cmd.exe` instead of typing it into your default shell, skipping your shell profile and VS Code shell integration before Claude starts (about 0.6–0.9 s faster). Turn it off if Claude needs something your shell profile sets up (environment variables, proxy, a Node version manager). Your default shell opens when Claude exits. Falls back to the normal launch when `cmd.exe` cannot find the command (for example a PowerShell alias, or a PATH entry only your profile adds) or the command line contains `& | < > ^ % \" ( ) !`.",
+						"markdownDescription": "Windows only: start Claude before your shell profile and VS Code shell integration load, instead of typing it into your default shell (about 0.4–0.9 s faster). PowerShell and cmd start Claude themselves and load your profile once it exits; other shells start through `cmd.exe`. Turn it off if Claude needs something your shell profile sets up (environment variables, proxy, a Node version manager). Your default shell opens when Claude exits. Falls back to the normal launch when `cmd.exe` cannot find the command (for example a PowerShell alias, or a PATH entry only your profile adds) or the command line contains `& | < > ^ % \" ( ) !` (with PowerShell also `' $` or a backtick).",
 						"scope": "machine"
 					},
 					"claudeTerminal.terminal.reuseExisting": {

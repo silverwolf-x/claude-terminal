@@ -231,12 +231,16 @@ test('Windows fast launch runs Claude before the default shell, which stays the 
 
 test('Git Bash without fast launch starts the real bash, so a running Claude counts as running', () => {
   const g = (shell, exists = () => true, env = {}) => util.gitBashSpec({ shell, env, exists });
-  assert.deepStrictEqual(g('C:\\Program Files\\Git\\bin\\bash.exe'), {
+  const GIT = 'C:\\Program Files\\Git\\bin\\bash.exe';
+  assert.deepStrictEqual(g(GIT), {
     shellPath: 'C:\\Program Files\\Git\\usr\\bin\\bash.exe',
     shellArgs: ['--login'],
-    env: { MSYSTEM: 'MINGW64', CHERE_INVOKING: '1' },
+    env: { MSYSTEM: 'UCRT64', CHERE_INVOKING: '1' },
   });
-  assert.strictEqual(g('C:\\Program Files\\Git\\bin\\bash.exe', () => true, { MSYSTEM: 'UCRT64' }).env.MSYSTEM, 'UCRT64');
+  const mingwOnly = (p) => !/ucrt64/i.test(p); // older installs: git lives in mingw64
+  assert.strictEqual(g(GIT, mingwOnly).env.MSYSTEM, 'MINGW64');
+  assert.strictEqual(g(GIT, () => true, { MSYSTEM: 'CLANG64' }).env.MSYSTEM, 'CLANG64', 'an MSYSTEM already set wins');
+  assert.strictEqual(g(GIT, (p) => p.endsWith('usr\\bin\\bash.exe')), null, 'no git environment found: leave it to VS Code');
   assert.strictEqual(g('C:\\WINDOWS\\System32\\bash.exe', () => false), null, 'WSL bash');
   assert.strictEqual(g('C:\\Program Files\\Git\\usr\\bin\\bash.exe'), null, 'already the real bash');
   assert.strictEqual(g('C:\\Program Files\\PowerShell\\7\\pwsh.exe'), null);
