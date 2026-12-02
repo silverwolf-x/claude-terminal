@@ -55,8 +55,8 @@ Open the repo in VS Code and press F5 (Extension Development Host). Use your own
 npm run check
 ```
 
-On this machine two tests fail before and after any change: the posix hook test (no `/bin/sh` for Node) and
-"I/O errors never silence alerts". Compare against the previous commit before blaming a change.
+On this machine the posix hook test always fails (no `/bin/sh` for Node), and "I/O errors never silence
+alerts" fails on some runs, before and after any change. Compare against the previous commit before blaming a change.
 
 ## Gotchas
 
