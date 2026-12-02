@@ -606,7 +606,7 @@
 				"properties": {
 					"claudeTerminal.sessions.recentHours": {
 						"type": "number",
-						"default": 24,
+						"default": 168,
 						"minimum": 1,
 						"description": "Show sessions active within this many hours."
 					},

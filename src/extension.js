@@ -110,7 +110,7 @@ function updateKeepAwake() {
 }
 
 function recentSince() {
-  return Date.now() - (Number(cfg('sessions.recentHours')) || 24) * 3600 * 1000;
+  return Date.now() - (Number(cfg('sessions.recentHours')) || 168) * 3600 * 1000;
 }
 
 /**
@@ -477,7 +477,7 @@ function activate(context) {
     sessions: sessions.map,
     isPending: (id) => alerts.showsPending(id),
     isLive: (id) => !!terminals.forSession(id),
-    recentHours: () => Number(cfg('sessions.recentHours')) || 24,
+    recentHours: () => Number(cfg('sessions.recentHours')) || 168,
   });
   const treeView = vscode.window.createTreeView('claudeTerminal.sessions', { treeDataProvider: tree });
   alerts.treeView = treeView;
