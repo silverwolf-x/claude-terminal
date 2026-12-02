@@ -664,7 +664,7 @@
 					"claudeTerminal.power.keepAwake": {
 						"type": "boolean",
 						"default": true,
-						"markdownDescription": "Keep the computer awake while a Claude session is working: idle sleep is held off from the moment you send a prompt until Claude finishes (plus one minute, so back-to-back turns don't flap). The display can still turn off; sleeping manually or closing the lid is not affected. Uses the system's own tool — `SetThreadExecutionState` on Windows, `caffeinate -i` on macOS, `systemd-inhibit --what=idle` on Linux. Needs the Claude Code hooks."
+						"markdownDescription": "Keep the computer awake while a Claude session is working: idle sleep is held off from the moment you send a prompt until Claude finishes, including background subagents, commands and Monitors it started (plus one minute, so back-to-back turns don't flap). The display can still turn off; sleeping manually or closing the lid is not affected. Uses the system's own tool — `SetThreadExecutionState` on Windows, `caffeinate -i` on macOS, `systemd-inhibit --what=idle` on Linux. Needs the Claude Code hooks."
 					}
 				}
 			}
