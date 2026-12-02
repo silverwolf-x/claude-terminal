@@ -38,7 +38,7 @@ Status: implemented
 ## Alternatives considered
 
 - **保留 transcript 检测作为没装 hooks 时的兜底** — 最强理由：零配置，装上就能用；会话启动之后才装 hooks，也能照常提醒。否决原因：误报全部来自这一路，大部分性能开销也在这一路。为了让两路共存而写的宽限期和去重逻辑，本身就是复杂度和竞态的主要来源。hooks 只需安装一次，状态栏和启动提示都会引导用户去装。
-- **hook 换成更便宜的写法**（Windows 上不再每次启动 PowerShell，改用 `node` 写文件，或由扩展开本地端口、hook 用 `curl` 发送）— 最强理由：每个 hook 事件都会拖慢 Claude，monitor 每输出一条事件就有两次冷启动。暂不采用的原因：hook 命令一改，现有安装全部要重装，而且还没在 Windows 上实测各方案的冷启动耗时。这次先把命令格式锁住，再单独评估。
+- **hook 换成更便宜的写法**（Windows 上不再每次启动 PowerShell，改用 `node` 写文件，或由扩展开本地端口、hook 用 `curl` 发送）— 最强理由：每个 hook 事件都会拖慢 Claude，monitor 每输出一条事件就有两次冷启动。暂不采用的原因：hook 命令一改，现有安装全部要重装，而且还没在 Windows 上实测各方案的冷启动耗时。这次先把命令格式锁住，再单独评估。后续实测与决定（有 Git Bash 时改用 shell 命令）见 [windows-launch-speed](../feature/2026-12-02-windows-launch-speed.md)。
 - **跨窗口不协调，只由持有终端的窗口提醒** — 最强理由：可以删掉 claim 文件和聚焦时间戳。暂不采用的原因：不在任何插件终端里跑的会话（外部终端、其他编辑器）会变成要么没人提醒、要么重复提醒；现有的 claim 只有 38 行，而且行为已经验证过。
 - **在原代码上小步删减，不重写** — 最强理由：风险小，每一步都容易审查。否决原因：transcript 检测、去重计时器和绑定猜测互相缠在一起，逐步删除的每一个中间状态都需要两路共存的去重逻辑；把纯函数归约抽出来以后，行为可以直接做单元测试，比在旧结构上补测试更可靠。
 
@@ -52,7 +52,7 @@ Status: implemented
 - **代价与已知上限**：
   - 不装 hooks 就没有提醒；hooks 装好之前就在运行的会话，要重启后才会被追踪。
   - 授权提醒的文字只能用 Claude Code `Notification` 给的原文（如 “Claude needs your permission to use Bash”），不再精确到具体命令。
-  - Windows 上每个 hook 事件仍要启动一次 PowerShell（见上面的备选方案）。实测每次 1.1–1.9 秒，偶尔卡到 Claude Code 的 30 秒超时，挡住 prompt。从下一个版本起，Windows 的 hook 加上 `async: true`，Claude Code 在后台启动、不再等待。没选 HTTP hook（`type: "http"`），因为它不支持 `SessionStart`，而且 VS Code 没开时每次都会报连接失败；没选本地端口加 `curl`，因为要常驻监听、多窗口还得选主。代价是两次 PowerShell 启动耗时差别很大时，事件可能乱序；普通回合的间隔远大于启动耗时，不受影响。
+  - Windows 上没有 Git Bash 时，每个 hook 事件仍要启动一次 PowerShell（见上面的备选方案；有 Git Bash 时已改用 shell 命令，见 [windows-launch-speed](../feature/2026-12-02-windows-launch-speed.md)）。实测每次 1.1–1.9 秒，偶尔卡到 Claude Code 的 30 秒超时，挡住 prompt。从下一个版本起，Windows 的 hook 加上 `async: true`，Claude Code 在后台启动、不再等待。没选 HTTP hook（`type: "http"`），因为它不支持 `SessionStart`，而且 VS Code 没开时每次都会报连接失败；没选本地端口加 `curl`，因为要常驻监听、多窗口还得选主。代价是两次 PowerShell 启动耗时差别很大时，事件可能乱序；普通回合的间隔远大于启动耗时，不受影响。
   - 事件文件按 mtime 排序，mtime 相同再按文件名。POSIX 的 hook 文件名精确到秒，所以在 mtime 只到秒的文件系统上（如 FAT、部分网络盘），同一秒内的 `UserPromptSubmit` → `Stop` 可能按相反顺序处理。APFS、ext4、NTFS 的 mtime 都是亚秒级，不受影响。要彻底修好得改 hook 命令（macOS 的 BSD `date` 不支持 `%N`，需要换别的方式取时间），这又会让所有已安装的 hooks 变成 outdated，所以和上面“hook 换成更便宜的写法”合并，放到同一次再做。
   - 设置项减少了 4 个，推送渠道减少了 2 个，旧配置需要用户迁移。
   - 如果 Claude Code 改了 hook 事件或字段名（如 `last_assistant_message`、`background_tasks`、`notification_type`），`reduce` 是唯一需要改的地方。

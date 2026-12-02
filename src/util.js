@@ -98,7 +98,41 @@ function isPathInside(child, root, platform = process.platform) {
   return c === r || c.startsWith(r.endsWith(path.sep) ? r : r + path.sep);
 }
 
+/** Is `name` a program cmd.exe can start (an absolute path, or on PATH with a PATHEXT extension)? */
+function onWindowsPath(name, env, exists) {
+  const key = (k) => Object.keys(env).find((x) => x.toUpperCase() === k);
+  const exts = String(env[key('PATHEXT')] || '.COM;.EXE;.BAT;.CMD').split(';').filter(Boolean);
+  const candidates = (base) => (path.win32.extname(base) ? [base, ...exts.map((e) => base + e)] : exts.map((e) => base + e));
+  if (/[\\/]/.test(name)) return candidates(name).some(exists);
+  for (const dir of String(env[key('PATH')] || '').split(';')) {
+    const d = dir.trim().replace(/^"|"$/g, '');
+    if (d && candidates(path.win32.join(d, name)).some(exists)) return true;
+  }
+  return false;
+}
+
+/**
+ * Windows "fast launch": start Claude straight from cmd.exe instead of typing into the default shell,
+ * which first loads the user's profile and VS Code's shell integration (~0.6–0.9 s measured). When
+ * Claude exits, the default shell starts in its place, so the terminal stays usable as before.
+ * Returns null (= type into the default shell as usual) whenever cmd could get it wrong: cmd
+ * metacharacters in the command line, a command cmd cannot find (a PowerShell alias or function, or a
+ * PATH entry only the profile adds), no known default shell, or a UNC working directory (cmd cannot
+ * use one and would start Claude in the Windows folder instead).
+ * @param {{line: string, cwd?: string, shell?: string, comspec?: string, env: Record<string, string|undefined>, exists: (p: string) => boolean}} o
+ * @returns {{shellPath: string, shellArgs: string} | null}
+ */
+function fastLaunchSpec({ line, cwd = '', shell, comspec, env, exists }) {
+  if (!line || /[&|<>^%"()!]/.test(line) || !shell || /["%]/.test(shell)) return null;
+  if (/^[\\/]{2}/.test(cwd)) return null;
+  if (!onWindowsPath(line.split(/\s+/)[0], env, exists)) return null;
+  // /s: cmd strips only the outermost quotes and runs the rest as written. One string: VS Code passes
+  // it verbatim on Windows instead of re-quoting each argument.
+  return { shellPath: comspec || 'C:\\Windows\\System32\\cmd.exe', shellArgs: `/d /s /c "${line} & "${shell}""` };
+}
+
 module.exports = {
   summarize, formatDuration, formatTokens, formatRelative,
   parseQuietHours, inQuietHours, encodeProjectDir, projectDirMatches, realPath, normalizePath, isPathInside,
+  fastLaunchSpec,
 };

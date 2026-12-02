@@ -2,7 +2,9 @@
 // bindings. Bindings are always proven — a hook reported the terminal id (CLAUDE_TERMINAL_ID), or we
 // launched `claude --resume <id>` ourselves — so they can be trusted for suppressing alerts.
 const vscode = require('vscode');
+const fs = require('fs');
 const os = require('os');
+const util = require('../util');
 
 const TERMINAL_NAME = 'Claude';
 const ENV_TID = 'CLAUDE_TERMINAL_ID';
@@ -17,9 +19,10 @@ function newTerminalId() {
 
 class Terminals {
   /**
-   * @param {{ctx: vscode.ExtensionContext, cfg: (k: string) => any, sessions: import('./sessions').SessionStore}} deps
+   * @param {{ctx: vscode.ExtensionContext, cfg: (k: string) => any, sessions: import('./sessions').SessionStore, platform?: string}} deps
    */
-  constructor({ ctx, cfg, sessions }) {
+  constructor({ ctx, cfg, sessions, platform = process.platform }) {
+    this.platform = platform;
     this.ctx = ctx;
     this.cfg = cfg;
     this.sessions = sessions;
@@ -161,19 +164,24 @@ class Terminals {
     }
     const id = newTerminalId();
     const dir = cwd || this.defaultCwd();
+    const base = (this.cfg('terminal.command') || 'claude').trim();
+    const extra = (this.cfg('terminal.args') || '').trim();
+    const line = [base, extra, ...args].filter(Boolean).join(' ');
+    const fast = this.platform === 'win32' && this.cfg('terminal.fastLaunch')
+      ? util.fastLaunchSpec({ line, cwd: dir, shell: vscode.env.shell, comspec: process.env.ComSpec, env: process.env, exists: (p) => fs.existsSync(p) })
+      : null;
     const t = vscode.window.createTerminal({
       name: this.uniqueName(),
       location: this.location(),
       iconPath: vscode.Uri.joinPath(this.ctx.extensionUri, 'media', 'terminal.svg'),
       cwd: dir,
       env: { [ENV_TID]: id },
+      ...(fast || {}),
     });
     this.adopt(t, id, dir);
     this.lastActive = t;
     if (resumeId) this.bind(resumeId, id);
-    const base = (this.cfg('terminal.command') || 'claude').trim();
-    const extra = (this.cfg('terminal.args') || '').trim();
-    t.sendText([base, extra, ...args].filter(Boolean).join(' '));
+    if (!fast) t.sendText(line);
     t.show(false);
     return t;
   }

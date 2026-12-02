@@ -23,12 +23,47 @@ const HOOK_SPECS = [
 const HOOK_EVENTS = HOOK_SPECS.map((s) => s.event);
 
 /**
+ * @typedef {{gitBash?: boolean}} HookOptions
+ *   gitBash: Windows only — Claude Code will run hook commands through Git Bash (see findGitBash).
+ */
+
+/**
+ * The Git Bash Claude Code would most likely use on Windows (our reading of how it looks for one, not
+ * its code): CLAUDE_CODE_GIT_BASH_PATH (process or Claude settings env), else bash.exe next to the
+ * `git` on PATH. Errs towards "none": a
+ * wrong "found" would leave every alert to a hook that never runs, a wrong "none" only costs speed.
+ * @param {{env?: Record<string, string|undefined>, settingsEnv?: Record<string, any>, exists: (p: string) => boolean}} o
+ * @returns {string} the bash.exe path, or ''
+ */
+function findGitBash({ env = process.env, settingsEnv = {}, exists }) {
+  const explicit = settingsEnv?.CLAUDE_CODE_GIT_BASH_PATH || env.CLAUDE_CODE_GIT_BASH_PATH;
+  if (typeof explicit === 'string' && explicit) return exists(explicit) ? explicit : '';
+  const pathKey = Object.keys(env).find((k) => k.toUpperCase() === 'PATH');
+  for (const dir of String((pathKey && env[pathKey]) || '').split(';')) {
+    const d = dir.trim().replace(/^"|"$/g, '').replace(/[\\/]+$/, '');
+    if (!d || !exists(`${d}\\git.exe`)) continue;
+    // Git for Windows puts git.exe in <root>\cmd (or <root>\bin, <root>\mingw64\bin); bash is <root>\bin\bash.exe.
+    const root = d.replace(/[\\/](cmd|bin|mingw64[\\/]bin)$/i, '');
+    if (root !== d && exists(`${root}\\bin\\bash.exe`)) return `${root}\\bin\\bash.exe`;
+  }
+  return '';
+}
+
+/**
  * The command is home-relative ($HOME / %USERPROFILE%) so a settings.json synced between machines
  * stays valid, and it deletes event files older than an hour itself, so nothing piles up even
  * if the extension is disabled or uninstalled.
+ *
+ * Windows with Git Bash (`opts.gitBash`): Claude Code runs hook commands through Git Bash, so the shell
+ * command (~0.15 s) replaces PowerShell (~1.3 s, nearly all of it powershell.exe starting). It is rooted
+ * at %USERPROFILE%, which is what the extension watches (os.homedir()): Git Bash's $HOME may be
+ * elsewhere (a HOME variable, or HOMEDRIVE/HOMEPATH on a network share). $HOME is only the fallback
+ * for a settings.json synced to a machine without USERPROFILE.
+ * @param {string} platform
+ * @param {HookOptions} [opts]
  */
-function hookCommand(platform) {
-  if (platform === 'win32') {
+function hookCommand(platform, opts = {}) {
+  if (platform === 'win32' && !opts.gitBash) {
     return psEncoded([
       `$d = Join-Path $env:USERPROFILE '.claude\\${HOOK_MARKER}'`,
       '[Console]::InputEncoding = [Text.Encoding]::UTF8',
@@ -40,8 +75,9 @@ function hookCommand(platform) {
       'Move-Item -Force "$f.tmp" "$f.json"',
     ].join('\n'));
   }
+  const home = platform === 'win32' ? '${USERPROFILE:-$HOME}' : '$HOME';
   return [
-    `d="$HOME/.claude/${HOOK_MARKER}"`,
+    `d="${home}/.claude/${HOOK_MARKER}"`,
     'mkdir -p "$d"',
     '{ find "$d" -type f -mmin +60 -delete 2>/dev/null || true; }',
     'f="$d/$(date +%s)-$$-$(od -An -N4 -tu4 /dev/urandom | tr -d \' \')"',
@@ -63,25 +99,34 @@ function isOurs(cmd) {
 }
 
 /**
- * Our hook entry. On Windows each run starts PowerShell (about a second, sometimes far longer under
- * load or antivirus scans), so it runs `async`: Claude Code never waits for it. The events only
- * feed alerts, so a moment's delay costs nothing. Elsewhere the shell command takes milliseconds.
+ * Our hook entry. On Windows each run starts a process through Git Bash or PowerShell (PowerShell
+ * takes about a second, sometimes far longer under load or antivirus scans), so it runs `async`:
+ * Claude Code never waits for it. The events only feed alerts, so a moment's delay costs nothing.
+ * Elsewhere the shell command takes milliseconds.
+ * @param {string} platform
+ * @param {HookOptions} [opts]
  */
-function hookEntry(platform) {
-  const h = { type: 'command', command: hookCommand(platform) };
+function hookEntry(platform, opts = {}) {
+  const h = { type: 'command', command: hookCommand(platform, opts) };
   if (platform === 'win32') h.async = true;
   return h;
 }
 
-/** @returns {'none'|'current'|'outdated'} */
-function hooksStatus(settings, platform) {
+/**
+ * 'current' only for the form this machine should run: on Windows that depends on Git Bash, so a
+ * PowerShell install is offered the faster form once Git Bash is found, and a bash form synced to a
+ * machine without Git Bash (where it could not run) is offered the PowerShell one.
+ * @param {HookOptions} [opts]
+ * @returns {'none'|'current'|'outdated'}
+ */
+function hooksStatus(settings, platform, opts = {}) {
   const hooks = settings?.hooks;
   if (!hooks || typeof hooks !== 'object') return 'none';
   const groups = (arr) => (Array.isArray(arr) ? arr : []).filter((g) => g && typeof g === 'object');
   const oursIn = (g) => (Array.isArray(g.hooks) ? g.hooks : []).filter((h) => isOurs(h?.command));
   const anyOurs = Object.values(hooks).some((arr) => groups(arr).some((g) => oursIn(g).length));
   if (!anyOurs) return 'none';
-  const want = hookEntry(platform);
+  const want = hookEntry(platform, opts);
   const complete = HOOK_SPECS.every(({ event, matcher }) => {
     const mine = groups(hooks[event]).filter((g) => oursIn(g).length);
     const h = mine.length === 1 && oursIn(mine[0]).length === 1 && oursIn(mine[0])[0];
@@ -105,11 +150,12 @@ function removeHooks(settings) {
   return s;
 }
 
-function addHooks(settings, platform) {
+/** @param {HookOptions} [opts] */
+function addHooks(settings, platform, opts = {}) {
   const s = removeHooks(settings);
   s.hooks = s.hooks || {};
   for (const { event, matcher } of HOOK_SPECS) {
-    const group = { ...(matcher ? { matcher } : {}), hooks: [hookEntry(platform)] };
+    const group = { ...(matcher ? { matcher } : {}), hooks: [hookEntry(platform, opts)] };
     s.hooks[event] = [...(Array.isArray(s.hooks[event]) ? s.hooks[event] : []), group];
   }
   return s;
@@ -124,4 +170,4 @@ function parseHookLine(line) {
   return null;
 }
 
-module.exports = { HOOK_MARKER, HOOK_SPECS, HOOK_EVENTS, hookCommand, hooksStatus, addHooks, removeHooks, parseHookLine, isOurs };
+module.exports = { HOOK_MARKER, HOOK_SPECS, HOOK_EVENTS, findGitBash, hookCommand, hooksStatus, addHooks, removeHooks, parseHookLine, isOurs };

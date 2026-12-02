@@ -173,6 +173,49 @@ test('windows hook commands are recognised through base64', () => {
   assert.deepStrictEqual(hooks.removeHooks(win), {});
 });
 
+test('windows with Git Bash gets the shell hook, rooted at USERPROFILE; each machine is offered its own form', () => {
+  const bash = { gitBash: true };
+  const fast = hooks.addHooks({}, 'win32', bash);
+  const cmd = fast.hooks.Stop[0].hooks[0].command;
+  assert.ok(cmd.startsWith('d="${USERPROFILE:-$HOME}/.claude/claude-terminal-events"'), 'not Git Bash $HOME, which may differ');
+  assert.strictEqual(cmd.replace('${USERPROFILE:-$HOME}', '$HOME'), hooks.hookCommand('linux'), 'otherwise the POSIX command');
+  assert.ok(Object.values(fast.hooks).every((gs) => gs[0].hooks[0].async === true));
+  assert.strictEqual(hooks.hooksStatus(fast, 'win32', bash), 'current');
+  assert.strictEqual(hooks.hooksStatus(fast, 'win32', {}), 'outdated', 'synced to a machine without Git Bash');
+  const ps = hooks.addHooks({}, 'win32', {});
+  assert.strictEqual(hooks.hooksStatus(ps, 'win32', bash), 'outdated', 'PowerShell install is upgraded once Git Bash is found');
+  assert.strictEqual(hooks.hooksStatus(hooks.addHooks(ps, 'win32', bash), 'win32', bash), 'current');
+  assert.deepStrictEqual(hooks.removeHooks(fast), {});
+});
+
+test('Git Bash is found only where Claude Code would look (explicit path, or beside git), never guessed', () => {
+  const files = new Set(['C:\\Program Files\\Git\\cmd\\git.exe', 'C:\\Program Files\\Git\\bin\\bash.exe', 'D:\\gb\\bash.exe']);
+  const exists = (p) => files.has(p);
+  const PATH = 'C:\\Windows\\System32;"C:\\Program Files\\Git\\cmd\\";C:\\x';
+  assert.strictEqual(hooks.findGitBash({ env: { Path: PATH }, exists }), 'C:\\Program Files\\Git\\bin\\bash.exe');
+  assert.strictEqual(hooks.findGitBash({ env: { PATH: 'C:\\Windows' }, exists }), '');
+  assert.strictEqual(hooks.findGitBash({ env: { PATH, CLAUDE_CODE_GIT_BASH_PATH: 'D:\\gb\\bash.exe' }, exists }), 'D:\\gb\\bash.exe');
+  assert.strictEqual(hooks.findGitBash({ env: { PATH }, settingsEnv: { CLAUDE_CODE_GIT_BASH_PATH: 'D:\\missing.exe' }, exists }), '',
+    'an explicit path that does not exist wins (Claude would fail on it too): stay on PowerShell');
+  assert.strictEqual(hooks.findGitBash({ env: { PATH: 'C:\\tools' }, exists: (p) => p === 'C:\\tools\\git.exe' }), '', 'git without bash beside it');
+});
+
+test('Windows fast launch runs Claude from cmd, then the default shell; falls back whenever cmd could get it wrong', () => {
+  const files = new Set(['d:\\node\\claude.cmd', 'c:\\bin\\my-claude.exe']); // compared lower-case, as Windows does
+  const env = { Path: 'C:\\Windows;D:\\node', PATHEXT: '.COM;.EXE;.BAT;.CMD' };
+  const o = (line, extra = {}) => util.fastLaunchSpec({ line, shell: 'C:\\Program Files\\PowerShell\\7\\pwsh.exe', comspec: 'C:\\WINDOWS\\system32\\cmd.exe', env, exists: (p) => files.has(p.toLowerCase()), ...extra });
+  assert.deepStrictEqual(o('claude --resume abc-123'), {
+    shellPath: 'C:\\WINDOWS\\system32\\cmd.exe',
+    shellArgs: '/d /s /c "claude --resume abc-123 & "C:\\Program Files\\PowerShell\\7\\pwsh.exe""',
+  });
+  assert.ok(o('C:\\bin\\my-claude --model opus'), 'an absolute path to a program');
+  assert.strictEqual(o('cc'), null, 'not on PATH: maybe a PowerShell alias or function');
+  for (const bad of ['claude & calc', 'claude --x "a b"', 'claude %USERPROFILE%', 'claude | more', 'claude ^x', 'claude (x)']) assert.strictEqual(o(bad), null, bad);
+  assert.strictEqual(o('claude', { shell: '' }), null, 'no default shell known');
+  assert.strictEqual(o('claude', { cwd: '\\\\wsl$\\Ubuntu\\home\\me' }), null, 'cmd cannot start in a UNC folder');
+  assert.ok(o('claude', { cwd: 'E:\\proj' }));
+});
+
 test('malformed hooks sections do not crash', () => {
   assert.strictEqual(hooks.hooksStatus({ hooks: { Stop: 'nope', X: [null] } }, 'darwin', EV_DIR), 'none');
   assert.doesNotThrow(() => hooks.removeHooks({ hooks: { Stop: 'nope' } }));

@@ -358,6 +358,12 @@
 						"default": true,
 						"description": "When files are open, split and open Claude beside them."
 					},
+					"claudeTerminal.terminal.fastLaunch": {
+						"type": "boolean",
+						"default": true,
+						"markdownDescription": "Windows only: start Claude directly from `cmd.exe` instead of typing it into your default shell, skipping your shell profile and VS Code shell integration before Claude starts (about 0.6–0.9 s faster). Turn it off if Claude needs something your shell profile sets up (environment variables, proxy, a Node version manager). Your default shell opens when Claude exits. Falls back to the normal launch when `cmd.exe` cannot find the command (for example a PowerShell alias, or a PATH entry only your profile adds) or the command line contains `& | < > ^ % \" ( ) !`.",
+						"scope": "machine"
+					},
 					"claudeTerminal.terminal.reuseExisting": {
 						"type": "boolean",
 						"default": true,

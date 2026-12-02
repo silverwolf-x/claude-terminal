@@ -177,11 +177,17 @@ function readClaudeSettings() {
   try { return { ok: true, data: jsonFile.readJson(SETTINGS_FILE) }; } catch (e) { return { ok: false, data: {}, error: e }; }
 }
 
+/** Which hook form this machine runs: on Windows, the fast shell one when Claude Code has Git Bash. */
+function hookOptions(settings) {
+  if (process.platform !== 'win32') return {};
+  return { gitBash: !!hooks.findGitBash({ settingsEnv: settings?.env, exists: (p) => fs.existsSync(p) }) };
+}
+
 function refreshHookState() {
   const prev = hookState;
   const cur = readClaudeSettings();
   if (!cur.ok) return; // keep the last known state while the file is mid-edit / invalid
-  hookState = hooks.hooksStatus(cur.data, process.platform);
+  hookState = hooks.hooksStatus(cur.data, process.platform, hookOptions(cur.data));
   if (prev !== hookState) out.info(`Hooks: ${hookState}`);
   if (hookState !== 'none') events.start(); else events.stop();
   alerts.hookState = hookState;
@@ -206,7 +212,7 @@ async function installHooks(silent = false) {
   }
   try {
     // Re-reads the file and re-applies the change, so edits made while the dialog was open are kept.
-    const { backup } = jsonFile.updateJsonFileAtomic(SETTINGS_FILE, (data) => hooks.addHooks(data, process.platform));
+    const { backup } = jsonFile.updateJsonFileAtomic(SETTINGS_FILE, (data) => hooks.addHooks(data, process.platform, hookOptions(data)));
     out.info(`Hooks installed${backup ? `; backup: ${backup}` : ''}`);
   } catch (e) {
     vscode.window.showErrorMessage(`Could not update ${SETTINGS_FILE}: ${e.message}`);
