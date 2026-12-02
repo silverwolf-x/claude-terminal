@@ -425,7 +425,9 @@ function activate(context) {
   terminals = new Terminals({ ctx, cfg, sessions });
   usage = new UsageStatus(PROJECTS_DIR, cfg, out, PRICES_FILE);
   pushService = new PushService(context, cfg, out, { muted: () => alerts.pushMuted(), userAtVsCode });
-  alerts = new Alerts({ ctx, cfg, log: out, sessions, terminals, push: pushService, claimsDir: CLAIMS_DIR, run, openSession, onChange: refreshTree });
+  // A one-off sound: pwsh starts it in ~0.3 s, Windows PowerShell in ~1.5 s.
+  const ps = process.platform === 'win32' && util.onWindowsPath('pwsh', process.env, (p) => fs.existsSync(p)) ? 'pwsh' : 'powershell';
+  alerts = new Alerts({ ctx, cfg, log: out, sessions, terminals, push: pushService, claimsDir: CLAIMS_DIR, run, openSession, onChange: refreshTree, ps });
   events = new EventsWatcher(EVENTS_DIR, onHookEvent, out);
   keepAwake = new KeepAwake({ log: out });
   context.subscriptions.push(out, alerts, usage, pushService, keepAwake, { dispose: () => events.stop() });

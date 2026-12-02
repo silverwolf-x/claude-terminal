@@ -20,7 +20,9 @@ class Alerts {
    *   sessions: import('./sessions').SessionStore, terminals: import('./terminals').Terminals,
    *   push: import('../ui/pushService').PushService, claimsDir: string,
    *   run: (cmd: string, label: string) => void, openSession: (sid: string) => any, onChange: () => void,
+   *   ps?: 'powershell'|'pwsh',
    * }} deps
+   *   ps: the PowerShell for a one-off sound (Windows)
    */
   constructor(deps) {
     Object.assign(this, deps);
@@ -91,7 +93,7 @@ class Alerts {
     const custom = this.cfg(`sound.${kind}.customFile`);
     const file = custom && fs.existsSync(custom) ? custom : undefined;
     if (custom && !file) this.log.warn(`Custom ${kind} sound not found; using default`);
-    this.run(sound.buildPlayCommand({ platform: process.platform, kind, file, name: this.cfg(`sound.${kind}.name`), volume }), 'Sound');
+    this.run(sound.buildPlayCommand({ platform: process.platform, kind, file, name: this.cfg(`sound.${kind}.name`), volume, ps: this.ps }), 'Sound');
     return true;
   }
 

@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- **Windows: when an alert sound has to start its own PowerShell, it uses PowerShell 7 (`pwsh`) if installed:** the sound starts in about 0.3 s instead of 1.5 s. Notifications and speech stay on Windows PowerShell (PowerShell 7 cannot show them).
 - **Windows with Git Bash: each hook event takes about 60 ms instead of 170 ms** (fewer programs started per event; old event files are now pruned by the extension, not by the hook). Existing installs show as outdated once; click the status bar item to update.
 
 ## 12.0.13
