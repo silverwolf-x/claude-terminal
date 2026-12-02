@@ -80,6 +80,16 @@ function notifyCommand(platform, n) {
   return `notify-send -a 'Claude Terminal' -- ${shQuote(n.title)} ${shQuote(n.body)} 2>/dev/null || true`;
 }
 
+/** The same notification as an alert-helper request (core/winHelper), Windows only. */
+function toastRequest(n) {
+  return { op: 'notify', xml: toastXml(n), tag: toastTag(n.tag), group: GROUP, aumid: n.aumid || POWERSHELL_AUMID };
+}
+
+/** The same withdrawal as an alert-helper request, Windows only. */
+function removeRequest(n) {
+  return { op: 'remove', tag: toastTag(n.tag), group: GROUP, aumid: n.aumid || POWERSHELL_AUMID };
+}
+
 /**
  * Shell command that takes a session's notification out of the notification centre, or null where
  * that is not possible (macOS `display notification` and notify-send can't be withdrawn).
@@ -95,4 +105,4 @@ function removeCommand(platform, n) {
   ].join('; '));
 }
 
-module.exports = { GROUP, POWERSHELL_AUMID, windowIdFromLogPath, openUri, parseOpenUri, toastXml, notifyCommand, removeCommand };
+module.exports = { GROUP, POWERSHELL_AUMID, windowIdFromLogPath, openUri, parseOpenUri, toastXml, notifyCommand, removeCommand, toastRequest, removeRequest };

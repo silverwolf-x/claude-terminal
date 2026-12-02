@@ -20,9 +20,9 @@ class Alerts {
    *   sessions: import('./sessions').SessionStore, terminals: import('./terminals').Terminals,
    *   push: import('../ui/pushService').PushService, claimsDir: string,
    *   run: (cmd: string, label: string) => void, openSession: (sid: string) => any, onChange: () => void,
-   *   ps?: 'powershell'|'pwsh',
+   *   helper?: import('./winHelper').WinHelper | null, ps?: 'powershell'|'pwsh',
    * }} deps
-   *   ps: the PowerShell for a one-off sound (Windows)
+   *   helper: Windows only, the long-lived alert helper; ps: the PowerShell for a one-off sound
    */
   constructor(deps) {
     Object.assign(this, deps);
@@ -55,17 +55,31 @@ class Alerts {
       scheme: vscode.env.uriScheme, extensionId: this.ctx.extension.id, sessionId: sid,
       windowId: desktopNotify.windowIdFromLogPath(this.ctx.logUri?.fsPath),
     });
-    const cmd = desktopNotify.notifyCommand(process.platform, {
-      title, body, launchUri, tag: sid || 'test', aumid: this.appUserModelId(), silent: !!silent,
-    });
-    this.run(cmd, 'Desktop notification');
+    const n = { title, body, launchUri, tag: sid || 'test', aumid: this.appUserModelId(), silent: !!silent };
+    this.dispatch('Desktop notification', () => desktopNotify.toastRequest(n), () => desktopNotify.notifyCommand(process.platform, n));
     if (sid && process.platform === 'win32') this.toasts.add(sid);
   }
 
   /** The alert was handled: take its toast out of Action Center, so a late click can't act on it. */
   withdrawDesktop(sid) {
     if (!this.toasts.delete(sid)) return;
-    this.run(desktopNotify.removeCommand(process.platform, { tag: sid, aumid: this.appUserModelId() }), 'Withdraw notification');
+    const n = { tag: sid, aumid: this.appUserModelId() };
+    this.dispatch('Withdraw notification', () => desktopNotify.removeRequest(n), () => desktopNotify.removeCommand(process.platform, n));
+  }
+
+  /**
+   * Through the Windows alert helper when there is one (milliseconds), else a one-off process.
+   * @param {() => object} request helper request  @param {() => string} command one-off shell command
+   */
+  dispatch(label, request, command) {
+    const oneOff = () => this.run(command(), label);
+    if (this.helper?.usable) this.helper.request(request(), label, oneOff);
+    else oneOff();
+  }
+
+  /** Speech always runs in Windows PowerShell: System.Speech hangs in pwsh 7. */
+  speak(text) {
+    this.dispatch('Speech', () => ({ op: 'speak', text }), () => sound.buildSpeakCommand(process.platform, text));
   }
 
   /** VS Code's Windows identity (product.json `win32AppUserModelId`), so the toast shows as VS Code. */
@@ -93,7 +107,8 @@ class Alerts {
     const custom = this.cfg(`sound.${kind}.customFile`);
     const file = custom && fs.existsSync(custom) ? custom : undefined;
     if (custom && !file) this.log.warn(`Custom ${kind} sound not found; using default`);
-    this.run(sound.buildPlayCommand({ platform: process.platform, kind, file, name: this.cfg(`sound.${kind}.name`), volume, ps: this.ps }), 'Sound');
+    this.dispatch('Sound', () => ({ op: 'play', file: sound.winSoundFile(kind, file), volume }),
+      () => sound.buildPlayCommand({ platform: process.platform, kind, file, name: this.cfg(`sound.${kind}.name`), volume, ps: this.ps }));
     return true;
   }
 
@@ -156,7 +171,7 @@ class Alerts {
       const played = !!this.cfg('sound.enabled') && this.playSound(kind);
       if (this.cfg('sound.speak')) {
         const phrase = `${kind === 'done' ? 'Claude finished' : 'Claude needs your input'}${project ? ' in ' + project : ''}`;
-        setTimeout(() => this.run(sound.buildSpeakCommand(process.platform, phrase), 'Speech'), 600);
+        setTimeout(() => this.speak(phrase), 600);
       }
       if (this.cfg('notification.systemNotification') && !vscode.window.state.focused) {
         const body = this.cfg('notification.showDetails') ? message : (kind === 'done' ? 'Task complete' : 'Waiting for you');
@@ -317,7 +332,7 @@ class Alerts {
   async test(kind) {
     this.playSound(kind, true);
     const title = kind === 'done' ? 'Claude finished (test)' : 'Claude needs your input (test)';
-    if (this.cfg('sound.speak')) setTimeout(() => this.run(sound.buildSpeakCommand(process.platform, title), 'Speech'), 600);
+    if (this.cfg('sound.speak')) setTimeout(() => this.speak(title), 600);
     if (this.cfg('notification.systemNotification')) this.notifyDesktop(undefined, title, 'This is a test alert');
     await this.push.sendTest(kind, title);
   }

@@ -929,4 +929,149 @@ test('keep awake: one helper while wanted, released after a delay, gives up when
   assert.strictEqual(spawned.length, 5);
 });
 
+const winHelper = require('../src/core/winHelper');
+const { WinHelper } = require('../src/host/winHelper');
+
+/** A fake helper process: records decoded requests, answers when told to. */
+function fakeHelperSpawn() {
+  const { EventEmitter } = require('events');
+  const spawned = [];
+  const spawnImpl = (cmd, args) => {
+    const c = new EventEmitter();
+    c.cmd = cmd; c.args = args; c.requests = [];
+    c.stdout = Object.assign(new EventEmitter(), { setEncoding() {} });
+    c.stdin = Object.assign(new EventEmitter(), {
+      write: (line) => { const [id, b64] = line.trim().split(' '); c.requests.push({ id: Number(id), ...JSON.parse(Buffer.from(b64, 'base64').toString('utf-8')) }); },
+      end: () => { c.stdinEnded = true; },
+    });
+    c.kill = () => { c.killed = true; };
+    c.say = (s) => c.stdout.emit('data', s + '\n');
+    spawned.push(c);
+    return c;
+  };
+  return { spawned, spawnImpl };
+}
+
+test('alert helper protocol: ASCII lines in, ok/err replies out; one Windows PowerShell for everything', () => {
+  const line = winHelper.encode(7, { op: 'speak', text: 'Claude 完成了 "x"' });
+  assert.match(line, /^7 [A-Za-z0-9+/=]+\n$/, 'ASCII only: no console code page can garble it');
+  assert.deepStrictEqual(JSON.parse(Buffer.from(line.split(' ')[1], 'base64').toString('utf-8')), { op: 'speak', text: 'Claude 完成了 "x"' });
+  assert.deepStrictEqual(winHelper.parseReply('ready 280\r'), { ready: 280 });
+  assert.deepStrictEqual(winHelper.parseReply('7 ok 3'), { id: 7, ok: true, ms: 3 });
+  assert.deepStrictEqual(winHelper.parseReply('8 err Invalid URI'), { id: 8, ok: false, error: 'Invalid URI' });
+  assert.strictEqual(winHelper.parseReply('#< CLIXML'), null);
+  const c = winHelper.command();
+  assert.strictEqual(c.cmd, 'powershell.exe', 'PowerShell 7 cannot load the WinRT toast API');
+  assert.strictEqual(Buffer.from(c.args.at(-1), 'base64').toString('utf16le'), winHelper.SCRIPT);
+  for (const op of ['play', 'notify', 'remove', 'speak', 'awake']) assert.ok(winHelper.SCRIPT.includes(`'${op}'`), op);
+  assert.match(winHelper.SCRIPT, /SetThreadExecutionState\(\[uint32\]2147483649\)/, 'idle sleep only, the display may turn off');
+  assert.match(winHelper.SCRIPT, /\[Console\]::In\.ReadLine\(\)/, 'exits (and lets go of sleep) when our stdin closes');
+  // the same toast as the one-off command, as a request
+  const n = { title: 'T', body: 'B', tag: 'sess:1', aumid: 'App', silent: true };
+  assert.deepStrictEqual(desktopNotify.toastRequest(n), { op: 'notify', xml: desktopNotify.toastXml(n), tag: 'sess1', group: desktopNotify.GROUP, aumid: 'App' });
+  assert.deepStrictEqual(desktopNotify.removeRequest({ tag: 'sess:1' }), { op: 'remove', tag: 'sess1', group: desktopNotify.GROUP, aumid: desktopNotify.POWERSHELL_AUMID });
+  assert.strictEqual(sound.winSoundFile('attention'), 'C:\\Windows\\Media\\Windows Exclamation.wav');
+  assert.strictEqual(sound.winSoundFile('done', 'D:\\a.wav'), 'D:\\a.wav');
+  assert.ok(sound.buildPlayCommand({ platform: 'win32', kind: 'done', volume: 1, ps: 'pwsh' }).startsWith('pwsh -NoProfile'));
+  assert.ok(sound.buildSpeakCommand('win32', 'hi').startsWith('powershell -NoProfile'));
+});
+
+test('alert helper: started once, reused, idles out, falls back to one-off processes when it fails', () => {
+  const logs = [];
+  const log = { info: (m) => logs.push(m), warn: (m) => logs.push(m) };
+  const { spawned, spawnImpl } = fakeHelperSpawn();
+  const h = new WinHelper({ log, spawnImpl, idleMs: 60000 });
+  const fell = [];
+  const fb = (name) => () => fell.push(name);
+  assert.strictEqual(spawned.length, 0, 'nothing runs until it is needed');
+  h.warm();
+  h.request({ op: 'play', file: 'a.wav', volume: 0.5 }, 'Sound', fb('a'));
+  h.request({ op: 'speak', text: 'x' }, 'Speech', fb('b'));
+  assert.strictEqual(spawned.length, 1, 'one process for every request');
+  assert.deepStrictEqual(spawned[0].requests.map((r) => r.op), ['play', 'speak'], 'requests before "ready" are queued in its stdin');
+  spawned[0].say('ready 300');
+  spawned[0].say(`${spawned[0].requests[0].id} ok 2`);
+  spawned[0].say(`${spawned[0].requests[1].id} err no voice`);
+  assert.ok(logs.some((m) => /Speech failed: no voice/.test(m)));
+  assert.strictEqual(h.inflight.size, 0);
+
+  // idle: closes its stdin, and the next request starts a new one
+  h.idle();
+  assert.ok(spawned[0].stdinEnded && !h.child);
+  spawned[0].emit('exit', 0); // expected: not a failure
+  assert.strictEqual(h.failures, 0);
+  h.request({ op: 'play', file: 'b.wav', volume: 1 }, 'Sound', fb('c'));
+  assert.strictEqual(spawned.length, 2);
+
+  // holding off sleep keeps it alive past the idle timeout, and survives a crash
+  assert.ok(h.setAwake(true));
+  h.idle();
+  assert.ok(h.child && !spawned[1].stdinEnded);
+  spawned[1].emit('exit', 1); // crashed with the play request unanswered
+  assert.deepStrictEqual(fell, ['c'], 'an unanswered job still happens, the slow way');
+  assert.strictEqual(spawned.length, 3, 'restarted because it was holding');
+  assert.deepStrictEqual(spawned[2].requests.map((r) => [r.op, r.on]), [['awake', true]]);
+  assert.ok(h.setAwake(false));
+  assert.deepStrictEqual(spawned[2].requests.at(-1).on, false);
+
+  // after repeated crashes it gives up: everything goes to the one-off fallback
+  spawned[2].emit('exit', 1);
+  h.warm(); spawned[3].emit('exit', 1);
+  assert.ok(h.broken && !h.usable);
+  h.request({ op: 'play' }, 'Sound', fb('d'));
+  assert.deepStrictEqual(fell, ['c', 'd']);
+  assert.strictEqual(spawned.length, 4);
+  assert.strictEqual(h.setAwake(true), false, 'keep-awake falls back to its own process');
+
+  // powershell.exe missing: gives up at once
+  const h2 = new WinHelper({ log, spawnImpl: () => { throw new Error('ENOENT'); } });
+  h2.request({ op: 'play' }, 'Sound', fb('e'));
+  assert.ok(h2.broken && fell.at(-1) === 'e');
+
+  const h3 = new WinHelper({ log, spawnImpl });
+  h3.warm();
+  h3.dispose();
+  assert.ok(spawned.at(-1).stdinEnded && !h3.usable);
+});
+
+test('alert helper: a hung helper is killed and its unanswered jobs still happen', async () => {
+  const log = { info() {}, warn() {} };
+  const { spawned, spawnImpl } = fakeHelperSpawn();
+  const h = new WinHelper({ log, spawnImpl, replyTimeoutMs: 30 });
+  const fell = [];
+  h.request({ op: 'play' }, 'Sound', () => fell.push('answered?'));
+  spawned[0].say('ready 1');
+  spawned[0].say(`${spawned[0].requests[0].id} ok 1`);
+  h.request({ op: 'play' }, 'Sound', () => fell.push('hung'));
+  await new Promise((r) => setTimeout(r, 80));
+  assert.deepStrictEqual(fell, ['hung'], 'only the unanswered job falls back');
+  assert.ok(spawned[0].killed && !h.child && h.failures === 1);
+  spawned[0].emit('exit', 1); // the kill's own exit is not counted twice
+  assert.strictEqual(h.failures, 1);
+  h.request({ op: 'play' }, 'Sound', () => fell.push('x'));
+  assert.strictEqual(spawned.length, 2, 'next request starts a fresh helper');
+  h.dispose();
+});
+
+test('keep awake on Windows: held by the alert helper, its own process only without one', () => {
+  const log = { info() {}, warn() {} };
+  const { spawned, spawnImpl } = fakeHelperSpawn();
+  const helper = new WinHelper({ log, spawnImpl });
+  const own = [];
+  const ka = new KeepAwake({ log, platform: 'win32', helper, spawnImpl: (...a) => { own.push(a); return spawnImpl(...a); } });
+  ka.set(true, 1);
+  assert.ok(ka.active && ka.viaHelper && own.length === 0);
+  assert.deepStrictEqual(spawned[0].requests.map((r) => [r.op, r.on]), [['awake', true]]);
+  ka.dispose();
+  assert.deepStrictEqual(spawned[0].requests.at(-1), { id: spawned[0].requests.at(-1).id, op: 'awake', on: false });
+  assert.ok(!ka.active);
+
+  helper.broken = true;
+  const ka2 = new KeepAwake({ log, platform: 'win32', helper, spawnImpl: (...a) => { own.push(a); return spawnImpl(...a); } });
+  ka2.set(true, 1);
+  assert.strictEqual(own.length, 1, 'no helper: the stand-alone inhibitor');
+  assert.strictEqual(own[0][0], 'powershell.exe');
+  ka2.dispose();
+});
+
 test.after(() => fs.rmSync(tmp, { recursive: true, force: true }));

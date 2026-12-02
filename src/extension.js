@@ -20,6 +20,7 @@ const { Terminals } = require('./host/terminals');
 const { Alerts } = require('./host/alerts');
 const { EventsWatcher } = require('./host/eventsWatcher');
 const { KeepAwake } = require('./host/keepAwake');
+const { WinHelper } = require('./host/winHelper');
 const keepAwakePolicy = require('./core/keepAwake');
 const { UsageStatus } = require('./ui/usageStatus');
 const { SessionsProvider } = require('./ui/sessionsView');
@@ -55,6 +56,7 @@ const PERMISSION_GRACE_MS = 1500;
 /** @type {PushService} */ let pushService;
 /** @type {SessionsProvider} */ let tree;
 /** @type {KeepAwake} */ let keepAwake;
+/** @type {WinHelper | null} Windows: one long-lived process for sounds, toasts, speech and keep-awake */ let winHelper = null;
 let hookState = 'none';
 let settingsWatcher = null;
 const intervals = [];
@@ -77,12 +79,15 @@ function refreshTree() {
 /** Hold off idle sleep while any session in this window is mid-turn (setting `power.keepAwake`). */
 function updateKeepAwake() {
   if (!keepAwake || !sessions) return;
-  if (!cfg('power.keepAwake')) { keepAwake.stop('turned off'); return; }
+  if (!winHelper && !cfg('power.keepAwake')) { keepAwake.stop('turned off'); return; }
   const working = keepAwakePolicy.workingSessions(sessions.values(), {
     now: Date.now(),
     terminalAlive: (tid) => terminals.has(tid),
     mtimeOf: (file) => { try { return fs.statSync(file).mtimeMs; } catch { return 0; } },
   });
+  // A turn in one of our terminals will end with an alert from this window: have the helper ready.
+  if (winHelper && working.some((id) => terminals.forSession(id))) winHelper.warm();
+  if (!cfg('power.keepAwake')) { keepAwake.stop('turned off'); return; }
   keepAwake.set(working.length > 0, working.length);
 }
 
@@ -425,11 +430,13 @@ function activate(context) {
   terminals = new Terminals({ ctx, cfg, sessions });
   usage = new UsageStatus(PROJECTS_DIR, cfg, out, PRICES_FILE);
   pushService = new PushService(context, cfg, out, { muted: () => alerts.pushMuted(), userAtVsCode });
-  // A one-off sound: pwsh starts it in ~0.3 s, Windows PowerShell in ~1.5 s.
-  const ps = process.platform === 'win32' && util.onWindowsPath('pwsh', process.env, (p) => fs.existsSync(p)) ? 'pwsh' : 'powershell';
-  alerts = new Alerts({ ctx, cfg, log: out, sessions, terminals, push: pushService, claimsDir: CLAIMS_DIR, run, openSession, onChange: refreshTree, ps });
+  const win = process.platform === 'win32';
+  if (win) winHelper = new WinHelper({ log: out });
+  // One-off fallbacks (helper unavailable): pwsh starts in ~0.2 s, Windows PowerShell in ~1 s.
+  const ps = win && util.onWindowsPath('pwsh', process.env, (p) => fs.existsSync(p)) ? 'pwsh' : 'powershell';
+  alerts = new Alerts({ ctx, cfg, log: out, sessions, terminals, push: pushService, claimsDir: CLAIMS_DIR, run, openSession, onChange: refreshTree, helper: winHelper, ps });
   events = new EventsWatcher(EVENTS_DIR, onHookEvent, out);
-  keepAwake = new KeepAwake({ log: out });
+  keepAwake = new KeepAwake({ log: out, helper: winHelper });
   context.subscriptions.push(out, alerts, usage, pushService, keepAwake, { dispose: () => events.stop() });
   // A clicked desktop notification opens vscode://<extension>/open?session=…&windowId=…: VS Code has
   // already focused this window. Like Pi Desktop, a stale click (session gone) only brings the window
@@ -566,6 +573,7 @@ function deactivate() {
   alerts?.stopTimers();
   usage?.dispose();
   keepAwake?.dispose();
+  winHelper?.dispose();
 }
 
 module.exports = { activate, deactivate };

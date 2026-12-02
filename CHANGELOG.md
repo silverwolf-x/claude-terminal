@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- **Windows: alert sounds and notifications come within milliseconds instead of 1–1.5 s.** One background PowerShell now plays the sound, shows and withdraws notifications, speaks, and keeps the computer awake, instead of starting a new PowerShell for each of these. It starts when a Claude session in this window begins a turn, so it is ready when the turn ends, and exits after 5 idle minutes (not while keeping the computer awake). It uses about 55–95 MB of memory while it runs. If it fails, alerts fall back to one-off commands.
 - **Windows: when an alert sound has to start its own PowerShell, it uses PowerShell 7 (`pwsh`) if installed:** the sound starts in about 0.3 s instead of 1.5 s. Notifications and speech stay on Windows PowerShell (PowerShell 7 cannot show them).
 - **Windows with Git Bash: each hook event takes about 60 ms instead of 170 ms** (fewer programs started per event; old event files are now pruned by the extension, not by the hook). Existing installs show as outdated once; click the status bar item to update.
 

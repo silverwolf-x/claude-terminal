@@ -12,7 +12,7 @@ Claude 跑长任务时用户经常离开电脑，系统到了空闲时间就自�
   - 会话绑定的本窗口终端已关闭，不算（`terminals.closed` 本来也会把状态置为 idle）。
   - 最后一次 hook 事件和 transcript mtime 中较晚的那个超过 30 分钟，不算。这是为了应对 Claude 崩溃、没有发出 Stop hook 的情况。长回合里 transcript 会持续写入，正常不会误判。
 - 阻止休眠的方式是启动系统自带的工具作为子进程，不引入原生模块：
-  - Windows：PowerShell `SetThreadExecutionState(ES_CONTINUOUS|ES_SYSTEM_REQUIRED)`，脚本经 `-EncodedCommand` 传入，不带 `ES_DISPLAY_REQUIRED`，所以屏幕仍会关。
+  - Windows：PowerShell `SetThreadExecutionState(ES_CONTINUOUS|ES_SYSTEM_REQUIRED)`，不带 `ES_DISPLAY_REQUIRED`，所以屏幕仍会关。优先由常驻的提醒辅助进程持有（`awake on/off`，见 [windows-alert-helper](2026-12-02-windows-alert-helper.md)），不单独起进程；辅助进程不可用时才起下面这个独立进程，脚本经 `-EncodedCommand` 传入。
   - macOS：`caffeinate -i -w <扩展宿主 pid>`。
   - Linux：`systemd-inhibit --what=idle … cat`。
   - 三者都只阻止空闲休眠，不影响手动睡眠和合盖。子进程在 stdin 上阻塞：扩展宿主无论以什么方式退出，管道都会关闭，子进程随之退出，不会留下孤儿锁。macOS 另外用 `-w` 盯住宿主 pid。
@@ -29,7 +29,7 @@ Claude 跑长任务时用户经常离开电脑，系统到了空闲时间就自�
 ## Consequences
 
 - **收益**：离开电脑时长任务不会因为自动睡眠而中断；结束一分钟后自动恢复正常的电源策略。
-- **代价与已知上限**：依赖 hooks 提供的状态，没装 hooks 时这个功能不起作用。多个 VS Code 窗口可能各起一个子进程，由操作系统合并，没有副作用。Windows 每次加锁要启动一次 PowerShell 并编译一小段 C#，大约 1 秒，开销只在回合开始时发生。CI 只在 Linux 上跑，Windows 分支只验证了命令内容，实际效果要靠用户在 Windows 上用 `powercfg /requests` 或输出日志确认。Linux 桌面环境如果不认 logind 的 idle 抑制，这个功能可能无效。
+- **代价与已知上限**：依赖 hooks 提供的状态，没装 hooks 时这个功能不起作用。多个 VS Code 窗口可能各起一个子进程，由操作系统合并，没有副作用。Windows 上加锁由提醒辅助进程完成，回合开始时它本来就会预热，所以加锁不再单独付出 PowerShell 启动的约 1 秒；只有辅助进程不可用时，才回到每次加锁起一个 PowerShell。CI 只在 Linux 上跑，Windows 分支只验证了命令内容，实际效果要靠用户在 Windows 上用 `powercfg /requests` 或输出日志确认。Linux 桌面环境如果不认 logind 的 idle 抑制，这个功能可能无效。
 
 ## Verification
 
