@@ -1,8 +1,18 @@
 # Changelog
 
-## Unreleased
+## 12.0.15
 - **Simplified Chinese.** The extension follows VS Code's display language: settings, commands, the Sessions view, status bar items, dialogs, notifications and phone pushes are translated, and times use that language's format. English stays the default for every other language. Voice announcements stay in English, because a system without a Chinese voice would read them garbled or not at all. To contribute a language, see *Translations* in the README.
-- **Fixed: on first launch, the Python extension's `& .venv\Scripts\Activate.ps1` ended up in Claude's prompt.** It types that line into every new terminal and, while it is still starting up, it arrived after Claude was already running. Claude terminals are now created hidden and shown right away, which makes the Python extension skip them. Nothing else about them changes.
+- **A compact usage tooltip that holds up with many models and tokens.**
+  - **Headline:** today's total, then the tokens and the two biggest models' costs on one line; any other models are summed up.
+  - **Cost and tokens:** one small table, with the four token kinds as columns and cost and tokens as rows.
+  - **Plan limits:** one row per subscription token, one column each for the 5-hour, weekly and Fable weekly windows. Fable is the only model with a weekly limit of its own; the column is left out when no token has it.
+    - Each cell has a meter in the theme's colors (yellow near a limit, red at it, each with its icon), the share used, and when the window resets. The reset time is "in N minutes" within the hour, otherwise the time, with the weekday whenever it is not today: a 5-hour window resetting after midnight reads "Thu 01:15".
+    - The token in use comes first (✓), then the others with the most headroom first; tokens that failed to check come last.
+    - With more than four tokens, the spare ones take one line each.
+  - **Footer:** one line with *Refresh*, the price source and the check time.
+  - Long model names, long token names and server error messages are shortened, so they no longer widen the tooltip. Amounts have thousands separators.
+- **Up to 20 subscription tokens are checked.** It was 8, and any others were left out without a word. Tokens beyond 20 are now counted in the tooltip.
+- **Fixed: on first launch, the Python extension's `& .venv\Scripts\Activate.ps1` ended up in Claude's prompt.** The Python extension types that line into every new terminal. While it is still starting up, the line can arrive after Claude is already running. Claude terminals are now created hidden and shown right away, which makes the Python extension skip them. Nothing else about them changes.
 - **The Sessions view lists the last week by default** (`sessions.recentHours` is now 168, up from 24), so Friday's sessions are still there on Monday. The list still shows at most 50 sessions.
 
 ## 12.0.14

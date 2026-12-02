@@ -859,14 +859,19 @@ test('plan limits: probe = smallest request; retries a retired model; reports er
 });
 
 test('plan limits: bars and countdowns', () => {
-  assert.strictEqual(limits.bar(0.86), '█'.repeat(17) + '░'.repeat(3));
-  assert.strictEqual(limits.bar(0), '░'.repeat(20));
-  assert.strictEqual(limits.bar(1.4, 10), '█'.repeat(10));
+  assert.strictEqual(limits.filledCells(0.86), 17);
+  assert.strictEqual(limits.filledCells(0), 0);
+  assert.strictEqual(limits.filledCells(1.4, 10), 10);
   const now = Date.UTC(2026, 10, 30, 9, 8);
   assert.strictEqual(limits.formatIn(now + 52 * 60e3, now), 'in 52m');
   assert.strictEqual(limits.formatIn(now + 3 * 3600e3, now), 'in 3h');
   assert.strictEqual(limits.formatIn(now + (4 * 24 + 11) * 3600e3 + 5 * 60e3, now), 'in 4d 11h');
   assert.strictEqual(limits.formatIn(now - 1000, now), 'now');
+  // A 5-hour window that resets after midnight carries its weekday; one later today shows the time only.
+  const late = new Date(2026, 11, 2, 23, 30).getTime();
+  const afterMidnight = new Date(2026, 11, 3, 1, 15).getTime();
+  assert.match(limits.formatAt(afterMidnight, late), /^[A-Za-z]{3} 0?1:15/); // "Thu 01:15 AM" (12- or 24-hour clock)
+  assert.match(limits.formatAt(new Date(2026, 11, 2, 23, 50).getTime(), late), /^(11|23):50/);
 });
 
 test('usage cost is split by token kind and adds up', () => {

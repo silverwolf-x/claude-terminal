@@ -1,8 +1,8 @@
-// Claude subscription plan limits (5-hour, weekly and per-model weekly windows) for the OAuth tokens
+// Claude subscription plan limits (5-hour, weekly and Fable weekly windows) for the OAuth tokens
 // configured locally. Anthropic reports them only as `anthropic-ratelimit-unified-*` response
-// headers, so a check is the smallest possible request (max_tokens 1). Per-model windows only come
-// back for a request to that model: the Fable weekly limit (`7d_oi`) appears only when the probe
-// itself goes to Fable, so Fable is tried first and Haiku is the fallback.
+// headers, so a check is the smallest possible request (max_tokens 1). Fable is the only model with a
+// weekly limit of its own (`7d_oi`), and it comes back only for a request to Fable, so Fable is tried
+// first and Haiku is the fallback.
 // Tokens are only ever sent to api.anthropic.com and never logged.
 
 const l10n = require('../l10n');
@@ -14,8 +14,7 @@ const OAUTH_PREFIX = 'sk-ant-oat';
 const ACTIVE_ENV = 'CLAUDE_CODE_OAUTH_TOKEN';
 const UNIFIED = 'anthropic-ratelimit-unified-';
 const windowLabels = () => ({
-  '5h': l10n.t('5 hours'), '7d': l10n.t('Weekly'), '7d_oi': l10n.t('Weekly · {0}', 'Fable'), '7d_opus': l10n.t('Weekly · {0}', 'Opus'),
-  '7d_sonnet': l10n.t('Weekly · {0}', 'Sonnet'), '7d_oauth_apps': l10n.t('Weekly · {0}', l10n.t('apps')),
+  '5h': l10n.t('5 hours'), '7d': l10n.t('Weekly'), '7d_oi': l10n.t('Weekly · {0}', 'Fable'),
 });
 
 /**
@@ -44,7 +43,7 @@ function findTokens({ settings, credentials, env } = {}) {
 
 /**
  * Parse `anthropic-ratelimit-unified-<window>-{utilization,reset,status}` headers, whatever windows
- * the plan has (5h, 7d, 7d_opus, …).
+ * the plan has (5h, 7d, 7d_oi); an unknown one keeps its id as its label.
  * @param {Record<string, string>} h lower-case header name -> value
  * @returns {{windows: {id: string, label: string, utilization?: number, resetAt?: number, status?: string}[],
  *   status: string|null, representative: string|null} | null}
@@ -120,11 +119,10 @@ async function probeLimits(token, { fetchImpl = globalThis.fetch, timeoutMs = 15
   return { ok: false, error: lastError || l10n.t('no limit information returned'), checkedAt: now() };
 }
 
-/** `██████████████░░░░░░` for 0.7 at width 20. */
-function bar(fraction, width = 20) {
+/** How many of `width` meter cells a fraction fills: 14 of 20 for 0.7 (clamped to 0..width). */
+function filledCells(fraction, width = 20) {
   const f = Math.max(0, Math.min(1, Number(fraction) || 0));
-  const full = Math.round(f * width);
-  return '█'.repeat(full) + '░'.repeat(width - full);
+  return Math.round(f * width);
 }
 
 /** "in 52m", "in 3h 5m", "in 4d 11h", "now". */
@@ -146,4 +144,4 @@ function formatAt(at, now = Date.now()) {
   return d.toDateString() === new Date(now).toDateString() ? time : `${d.toLocaleDateString(loc, { weekday: 'short' })} ${time}`;
 }
 
-module.exports = { PROBE_MODELS, ACTIVE_ENV, findTokens, parseLimitHeaders, probeLimits, bar, formatIn, formatAt };
+module.exports = { PROBE_MODELS, ACTIVE_ENV, findTokens, parseLimitHeaders, probeLimits, filledCells, formatIn, formatAt };

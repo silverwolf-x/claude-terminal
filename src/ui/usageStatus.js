@@ -12,7 +12,8 @@ const { PriceBook } = require('../pricing');
 const REFRESH_COMMAND = 'claude-terminal.refreshUsage';
 /** A click can force a limit check, but not more often than this. */
 const MIN_FORCED_GAP_MS = 10 * 1000;
-const MAX_TOKENS = 8;
+/** Each check is one tiny request per token; beyond this many the footer says how many were left out. */
+const MAX_TOKENS = 20;
 const kinds = () => [
   ['input', l10n.t({ message: 'Input', comment: 'Token kind' })],
   ['output', l10n.t({ message: 'Output', comment: 'Token kind' })],
@@ -20,11 +21,34 @@ const kinds = () => [
   ['cacheWrite', l10n.t({ message: 'Cache write', comment: 'Token kind' })],
 ];
 
-const money = (x) => `$${x.toFixed(2)}`;
+const money = (x) => `$${x.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+/** At most n characters (escaped for a table cell): long names and messages must not widen a column. */
+const clip = (s, n) => cell(String(s).length > n ? `${String(s).slice(0, n - 1)}…` : s);
 const pct = (u) => `${Math.round(u * 100)}%`;
 /** Escape text placed inside a markdown table cell. */
 const cell = (s) => String(s).replace(/([\\|*_`[\]<>])/g, '\\$1');
-/** `five_hour` / `seven_day_opus` (representative claim) → window id `5h` / `7d_opus`. */
+/** A limit window's state, by the same thresholds that tint the status bar item. */
+const levelOf = (w) => (w.status === 'rejected' || w.utilization >= 0.98 ? 'error'
+  : w.status === 'allowed_warning' || w.utilization >= 0.9 ? 'warning' : 'ok');
+/** Share used, never by color alone: a warning or a reached limit gets its icon in front. */
+const pctCell = (w) => `${({ error: '$(error) ', warning: '$(warning) ', ok: '' })[levelOf(w)]}${pct(w.utilization)}`;
+const FILL = { ok: 'charts-blue', warning: 'charts-yellow', error: 'charts-red' };
+const METER_CELLS = 6;
+/**
+ * A meter: solid cells in the theme's chart color (yellow / red once a limit is near / reached), the
+ * empty part in the border color, so it follows light and dark themes. Hovers only allow inline
+ * `color:` with a hex or a `--vscode-*` variable on a span.
+ */
+const meter = (fraction, level = 'ok', cells = METER_CELLS) => {
+  const full = limits.filledCells(fraction, cells);
+  const run = (n, color) => (n ? `<span style="color:var(--vscode-${color});">${'█'.repeat(n)}</span>` : '');
+  return run(full, FILL[level]) + run(cells - full, 'editorHoverWidget-border');
+};
+/** A short model name: no gateway prefix, no `claude-`, no date suffix (`sonnet-4-5`), at most 20 characters. */
+const modelName = (m) => clip(String(m).replace(/^.*\//, '').replace(/^claude-/, '').replace(/-\d{8}$/, ''), 20);
+/** The window closest to its limit. */
+const fullest = (ws) => ws.reduce((a, b) => (!a || b.utilization > a.utilization ? b : a), null);
+/** `five_hour` / `seven_day` (representative claim) → window id `5h` / `7d`. */
 const claimToWindow = (c) => String(c || '').replace(/^five_hour/, '5h').replace(/^seven_day/, '7d');
 
 class UsageStatus {
@@ -54,6 +78,7 @@ class UsageStatus {
     this.limitsBusy = false;
     this.limitsTimer = null;
     this.limitsEvery = 0;
+    this.limitsSkipped = 0;
   }
 
   markDirty() {
@@ -128,7 +153,9 @@ class UsageStatus {
     if (force && Date.now() - this.limitsAt < MIN_FORCED_GAP_MS) return;
     this.limitsBusy = true;
     try {
-      const tokens = (await this.readTokens()).slice(0, MAX_TOKENS);
+      const all = await this.readTokens();
+      this.limitsSkipped = Math.max(0, all.length - MAX_TOKENS);
+      const tokens = all.slice(0, MAX_TOKENS);
       this.limits = await Promise.all(tokens.map(async (t) => ({ name: t.name, active: !!t.active, ...(await limits.probeLimits(t.token)) })));
       for (const r of this.limits) if (!r.ok) this.log.warn(`Plan limits for ${r.name}: ${r.error}`);
     } catch (e) {
@@ -162,46 +189,52 @@ class UsageStatus {
       : w && (w.status === 'allowed_warning' || w.utilization >= 0.9) ? new vscode.ThemeColor('statusBarItem.warningBackground') : undefined;
 
     const md = new vscode.MarkdownString('', true);
-    md.supportHtml = true; // only for <br> inside table cells; no styling
+    md.supportHtml = true; // meters' colored spans, two-line cells
     md.isTrusted = { enabledCommands: [REFRESH_COMMAND] };
-    this.renderUsage(md, t, tokens, showCost);
+    this.renderHeadline(md, t, tokens, showCost);
+    this.renderKinds(md, t, showCost);
     if (this.cfg('usage.showLimits')) this.renderLimits(md);
     this.renderFooter(md, t, showCost);
     this.item.tooltip = md;
     this.item.show();
   }
 
-  renderUsage(md, t, tokens, showCost) {
+  /** Today's total, then tokens and the two biggest models' costs on one line; the rest summed up. */
+  renderHeadline(md, t, tokens, showCost) {
     const fmt = util.formatTokens;
-    const models = Object.entries(t.byModel).filter(([, v]) => v.tokens > 0).sort((a, b) => b[1].tokens - a[1].tokens);
-    const tokensText = l10n.t('{0} tokens', fmt(tokens));
-    const sub = [
-      showCost ? tokensText : null,
-      models.length === 1 ? l10n.t('all on {0}', `\`${models[0][0].replace(/`/g, '')}\``) : models.length > 1 ? l10n.t('{0} models', models.length) : null,
-      l10n.t('all sessions'),
-    ].filter(Boolean).join(' · ');
-    md.appendMarkdown(`#### ${l10n.t('{0} today', showCost ? money(t.cost) : tokensText)}\n\n${sub}\n\n`);
-
-    const share = (k) => (t.cost > 0 ? t.costBy[k] / t.cost : 0);
-    const [hTokens, hCost, hShare] = [l10n.t('Tokens'), l10n.t('Cost'), l10n.t('Share')];
-    md.appendMarkdown([
-      `| | ${hTokens} |${showCost ? ` ${hCost} | ${hShare} |` : ''}`,
-      `|:--|--:|${showCost ? '--:|--:|' : ''}`,
-      ...kinds().map(([k, label]) => `| ${label} | ${fmt(t[k])} |${showCost ? ` ${money(t.costBy[k])} | ${pct(share(k))} |` : ''}`),
-    ].join('\n') + '\n\n');
-
-    if (models.length > 1) {
-      md.appendMarkdown([
-        `| ${l10n.t('Model')} | ${hTokens} |${showCost ? ` ${hCost} |` : ''}`,
-        `|:--|--:|${showCost ? '--:|' : ''}`,
-        ...models.map(([m, v]) => `| \`${m.replace(/`/g, '')}\` | ${fmt(v.tokens)} |${showCost ? ` ${v.priced ? money(v.cost) : '—'} |` : ''}`),
-      ].join('\n') + '\n\n');
+    const size = (v) => (showCost ? v.cost : v.tokens);
+    const models = Object.entries(t.byModel).filter(([, v]) => v.tokens > 0).sort((a, b) => size(b[1]) - size(a[1]) || b[1].tokens - a[1].tokens);
+    const amount = (v) => (showCost ? (v.priced ? money(v.cost) : '—') : fmt(v.tokens));
+    const shown = models.length > 3 ? models.slice(0, 2) : models;
+    const rest = models.slice(shown.length);
+    const parts = shown.map(([m, v]) => `${modelName(m)} ${amount(v)}`);
+    if (rest.length) {
+      const sum = rest.reduce((a, [, v]) => ({ cost: a.cost + (v.priced ? v.cost : 0), tokens: a.tokens + v.tokens, priced: true }), { cost: 0, tokens: 0 });
+      parts.push(l10n.t('{0} more {1}', rest.length, amount(sum)));
     }
+    const tokensText = l10n.t('{0} tokens', fmt(tokens));
+    const sub = [showCost ? tokensText : null, ...parts].filter(Boolean).join(' · ');
+    md.appendMarkdown(`#### ${l10n.t('{0} today', showCost ? money(t.cost) : tokensText)}\n\n${sub}\n\n`);
   }
 
-  /** One row per token, one column per limit window any token reported (5 hours, Weekly, Weekly · Fable, …). */
+
+  /** The four kinds as columns, cost and tokens as rows: three rows instead of five. */
+  renderKinds(md, t, showCost) {
+    const fmt = util.formatTokens;
+    const ks = kinds();
+    md.appendMarkdown([
+      `| | ${ks.map(([, label]) => label).join(' | ')} |`,
+      `|:--|${ks.map(() => '--:|').join('')}`,
+      ...(showCost ? [`| ${l10n.t('Cost')} | ${ks.map(([k]) => money(t.costBy[k])).join(' | ')} |`] : []),
+      `| ${l10n.t('Tokens')} | ${ks.map(([k]) => fmt(t[k])).join(' | ')} |`,
+    ].join('\n') + '\n\n');
+  }
+
+  /**
+   * One row per subscription token (the one in use first, marked ✓), one column per limit window.
+   * A cell: meter and share used, then when the window resets (in N within a day, else the time).
+   */
   renderLimits(md) {
-    md.appendMarkdown('---\n\n');
     const heading = l10n.t('Plan limits');
     if (!this.limitsAt) { md.appendMarkdown(`**${heading}** $(sync~spin) ${l10n.t('checking…')}\n\n`); return; }
     if (!this.limits.length) {
@@ -215,49 +248,61 @@ class UsageStatus {
       md.appendMarkdown(`**${heading}** $(error) ${cell([...errors][0])}${n > 1 ? ` _${l10n.t('(all {0} tokens)', n)}_` : ''}\n\n`);
       return;
     }
-    const cols = new Map();
-    for (const r of this.limits) if (r.ok) for (const w of r.windows) if (!cols.has(w.id)) cols.set(w.id, w.label);
-    const rank = (id) => (id === '5h' ? 0 : id === '7d' ? 1 : 2);
-    const ids = [...cols.keys()].sort((a, b) => rank(a) - rank(b) || a.localeCompare(b));
     const now = Date.now();
-    const short = (name) => name.replace(/^CLAUDE_CODE_OAUTH_/, '').replace(/`/g, '');
-    const windowCell = (w) => {
-      if (!w) return '—';
-      const flag = w.status === 'rejected' ? ' $(error)' : w.status === 'allowed_warning' ? ' $(warning)' : '';
-      const at = w.resetAt ? limits.formatAt(w.resetAt, now) : '';
-      const when = w.status === 'rejected' ? `**${l10n.t('limit reached')}**${at ? ` · ${at}` : ''}` : w.resetAt ? `${limits.formatIn(w.resetAt, now)} · ${at}` : '';
-      return `\`${limits.bar(w.utilization, 10)}\` ${pct(w.utilization)}${flag}${when ? `<br>${when}` : ''}`;
-    };
-    const rows = this.limits.map((r) => {
-      const name = `${r.active ? '$(check) ' : ''}\`${short(r.name)}\``;
-      if (!r.ok) return `| ${name} | $(error) ${cell(r.error)} |${' |'.repeat(Math.max(0, ids.length - 1))}`;
-      return `| ${name} | ${ids.map((id) => windowCell(r.windows.find((w) => w.id === id))).join(' | ')} |`;
+    // 5 hours, weekly and Fable's weekly, the one model with a weekly limit of its own. A column no
+    // token reports (no Fable on the plan) is left out.
+    const columns = [
+      { head: l10n.t('5 hours'), pick: (ws) => ws.find((w) => w.id === '5h') },
+      { head: l10n.t('Weekly'), pick: (ws) => ws.find((w) => w.id === '7d') },
+      { head: l10n.t('Weekly · {0}', 'Fable'), pick: (ws) => ws.find((w) => w.id === '7d_oi') },
+    ].filter((c) => this.limits.some((r) => r.ok && c.pick(r.windows)));
+    // Within the hour: in N minutes. Otherwise the clock time, with the weekday whenever it is not today, so a
+    // 5-hour window that resets after midnight reads "Thu 01:15", never as a time earlier today.
+    const resets = (w) => (!w.resetAt ? '' : w.resetAt - now < 3600 * 1000 ? limits.formatIn(w.resetAt, now) : limits.formatAt(w.resetAt, now));
+    const windowCell = (w) => (w ? `${meter(w.utilization, levelOf(w))} ${pctCell(w)}<br>${w.resetAt ? resets(w) : '&nbsp;'}` : '—<br>&nbsp;');
+    // Many tokens: spare ones get one line each (small meter, share, when it resets), or 20 tokens
+    // outgrow the window and the footer is cut off.
+    const compact = this.limits.length > 4;
+    const lineCell = (w) => (w ? `${meter(w.utilization, levelOf(w), 4)} ${pctCell(w)}${w.resetAt ? ` · ${resets(w)}` : ''}` : '—');
+    // The token in use, then the others by headroom (the best one to switch to first), failed ones last.
+    const headroom = (r) => (r.active ? -2 : !r.ok ? 2 : (fullest(r.windows)?.utilization ?? 0));
+    const ordered = [...this.limits].sort((a, b) => headroom(a) - headroom(b));
+    const rows = ordered.map((r) => {
+      const name = `${r.active ? '$(check) ' : ''}${clip(r.name.replace(/^CLAUDE_CODE_OAUTH_/, ''), 14)}`;
+      // Only the reason ("token invalid or expired"), not the server's whole sentence: it wrapped word by word.
+      if (!r.ok) return `| ${name} | $(error) ${clip(String(r.error).split(/[:：]/)[0], 20)} |${' |'.repeat(Math.max(0, columns.length - 1))}`;
+      const twoLines = !(compact && !r.active);
+      // Table cells are centred vertically and a hover allows no styling: an empty second line puts
+      // the name level with the meters instead of between the meters and the reset times.
+      return `| ${name}${twoLines ? '<br>&nbsp;' : ''} | ${columns.map((c) => (twoLines ? windowCell : lineCell)(c.pick(r.windows))).join(' | ')} |`;
     });
     md.appendMarkdown([
-      `| ${heading} | ${ids.length ? ids.map((id) => cell(cols.get(id))).join(' | ') : ''} |`,
-      `|:--|${ids.length ? ids.map(() => ':--|').join('') : ':--|'}`,
+      `| ${heading} | ${columns.map((c) => c.head).join(' | ')} |`,
+      `|:--|${columns.map(() => ':--|').join('')}`,
       ...rows,
+      ...(this.limitsSkipped ? [`| _${l10n.t('+{0} not checked', this.limitsSkipped)}_ |${' |'.repeat(columns.length)}`] : []),
     ].join('\n') + '\n\n');
   }
 
+  /**
+   * Exactly one short line: refresh, where the prices come from, when limits were checked. Anything
+   * longer wrapped; unpriced models show "—" in the headline and unchecked tokens get a row of their own.
+   */
   renderFooter(md, t, showCost) {
-    const fmt = util.formatTokens;
     const loc = l10n.locale();
-    const at = (ms) => new Date(ms).toLocaleTimeString(loc, { hour: '2-digit', minute: '2-digit' });
-    const notes = [];
+    const parts = [];
     if (showCost) {
-      notes.push(this.priceTable()
-        ? l10n.t('Cost at API list prices (price list {0} {1}); subscriptions bill differently.', new Date(this.prices.fetchedAt).toLocaleDateString(loc), at(this.prices.fetchedAt))
-        : l10n.t('Cost at built-in API list prices; subscriptions bill differently.'));
-      if (t.unpricedTokens) notes.push(l10n.t('{0} tokens from models without an official price are not priced.', fmt(t.unpricedTokens)));
+      parts.push(this.priceTable()
+        ? l10n.t('{0} API list prices', new Date(this.prices.fetchedAt).toLocaleDateString(loc, { month: 'numeric', day: 'numeric' }))
+        : l10n.t('built-in API list prices'));
     }
     if (this.cfg('usage.showLimits') && this.limitsAt) {
-      notes.push(this.limits.length > 1 && this.limits.some((r) => r.ok)
-        ? l10n.t('Limits checked {0} ($(check) = token in use).', at(this.limitsAt))
-        : l10n.t('Limits checked {0}.', at(this.limitsAt)));
+      parts.push(l10n.t('limits checked {0}', new Date(this.limitsAt).toLocaleTimeString(loc, { hour: '2-digit', minute: '2-digit' })));
     }
-    md.appendMarkdown(`---\n\n${notes.length ? `_${notes.join(' ')}_ ` : ''}[${l10n.t('$(refresh) Refresh')}](command:${REFRESH_COMMAND})`);
+    // Refresh first: at the end of a line it was the part that wrapped.
+    md.appendMarkdown(`[${l10n.t('$(refresh) Refresh')}](command:${REFRESH_COMMAND})${parts.length ? ` · _${parts.join(' · ')}_` : ''}`);
   }
+
 
   dispose() {
     clearInterval(this.limitsTimer);

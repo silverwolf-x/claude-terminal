@@ -3,7 +3,7 @@
 	"displayName": "Claude Terminal",
 	"publisher": "cjnoname",
 	"description": "%extension.description%",
-	"version": "12.0.14",
+	"version": "12.0.15",
 	"icon": "icon.png",
 	"license": "MIT",
 	"repository": {
