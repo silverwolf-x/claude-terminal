@@ -59,6 +59,7 @@ const PERMISSION_GRACE_MS = 1500;
 /** @type {WinHelper | null} Windows: one long-lived process for sounds, toasts, speech and keep-awake */ let winHelper = null;
 let hookState = 'none';
 let settingsWatcher = null;
+let onboardTimer = null;
 const intervals = [];
 /** Sessions launched *inside* another Claude session (e.g. `claude -p` run by a tool): id -> first seen. */
 const childSessions = new Map();
@@ -425,9 +426,14 @@ async function sendFiles(uri, uris) {
 
 // ── Focus (for "push only when away") ────────────────────────────────────────
 
-/** Any VS Code window focused recently? Each focused window refreshes a shared timestamp file. */
+/**
+ * Any VS Code window focused recently? Each focused window refreshes a shared timestamp file — only
+ * while phone push is set to wait until you are away, the one thing that reads it.
+ */
 function stampFocus() {
   if (!vscode.window.state.focused) return;
+  const p = cfg('push.provider');
+  if (!p || p === 'none' || !cfg('push.onlyWhenAway')) return;
   fs.promises.mkdir(STATE_DIR, { recursive: true })
     .then(() => { const t = new Date(); return fs.promises.utimes(FOCUS_FILE, t, t).catch(() => fs.promises.writeFile(FOCUS_FILE, '')); })
     .catch(() => {});
@@ -564,7 +570,7 @@ function activate(context) {
     { dispose: deactivate },
   );
 
-  setTimeout(() => {
+  onboardTimer = setTimeout(() => {
     maybeOnboard().catch((e) => out.error(String(e)));
     checkPushProvider().catch((e) => out.error(String(e)));
   }, 3000);
@@ -586,6 +592,7 @@ function deactivate() {
   try { settingsWatcher?.close(); } catch {}
   settingsWatcher = null;
   for (const t of intervals.splice(0)) clearInterval(t);
+  clearTimeout(onboardTimer);
   pushService?.cancelAll();
   alerts?.stopTimers();
   usage?.dispose();

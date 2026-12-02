@@ -53,7 +53,7 @@ Status: implemented
 - **Git Bash 形式的 hook 改用 bash 内建。**
   - 文件名改用 `${EPOCHREALTIME/[.,]/}-$$-$RANDOM$RANDOM`，不再调 `date` 和 `od | tr`。
   - 目录不存在才 `mkdir`。
-  - 不再每次运行 `find` 清理一小时前的文件，清理交给扩展的事件监听器（每 5 分钟删除 10 分钟前的文件）。
+  - 清理一小时前文件的 `find` 约每 32 次运行一次（`(( RANDOM % 32 ))`），不再每次都跑。扩展运行时，它的事件监听器每 5 分钟删除 10 分钟前的文件；扩展被停用时，靠 hook 自己的这次清理，事件目录不会堆积。
   - 读 stdin 仍用 `tr`：bash 的 `read` 内建对管道逐字节读，72 KB 的 Stop 负载要 131 ms，`tr` 只要 57 ms。
   - macOS/Linux 的 POSIX 形式不变：它们的 `/bin/sh` 可能没有 `$RANDOM` 和 `$EPOCHREALTIME`。
 
@@ -97,9 +97,9 @@ Status: implemented
   - 否决：长期空闲的窗口会一直占内存；回合开始的预热让退出的代价可以忽略。
 - **hook 读 stdin 用 bash 的 `read -d ''` 内建，完全不 fork**
   - 否决：大负载更慢（131 ms 对 57 ms）。
-- **hook 保留自清理，只按约 1/32 的概率运行 `find`**
-  - 最强理由：扩展被停用后，事件目录仍会被清理。
-  - 否决：维护者要求去掉每次运行的清理，并接受这个代价。扩展运行时它的 GC 已经够用。
+- **hook 完全去掉 `find`，清理只交给扩展**
+  - 最强理由：每个事件少一次 fork；扩展运行时它的 GC 已经够用。最初的改动建议就是这样，提交 `b25957f` 也照做了。
+  - 否决：维护者随后要求“随用随停、没有残留”。扩展被停用而 hooks 还在时，事件文件会一直堆积。约 1/32 的概率清理，成本在测量噪声以内。
 
 ## Consequences
 
@@ -113,7 +113,7 @@ Status: implemented
   - 不在本窗口终端里的会话不会触发预热，它们的提醒仍走冷启动，约 1.7 s，与以前持平。
   - 朗读改为 `SpeakAsync`，失败时不再记日志。这台测试机的 5.1 报告“未安装语音”，所以经辅助进程的朗读没能实测。
   - Windows Git Bash 的 hook 命令变了，已装的 Windows（Git Bash）hooks 会显示 outdated，需要点一下更新；macOS/Linux 和 PowerShell 形式不受影响。
-  - Windows Git Bash 形式不再自清理：扩展被停用（未卸载）而 hooks 仍在时，`~/.claude/claude-terminal-events` 里的旧文件不会再被删除（每个事件一个小文件）。完整卸载时 `vscode:uninstall` 会连同 hooks 和这个目录一起删掉。
+  - 完整卸载时，`vscode:uninstall` 会连同 hooks 和 `~/.claude/claude-terminal-events` 一起删掉；仅停用时，由 hook 约 1/32 的清理兜底。
 - **验证缺口：**
   - 扩展的端到端测试只在 Linux CI 上跑，Linux 上不创建辅助进程。
   - Windows 分支由 `test/core.test.js` 用假进程覆盖，涉及协议、复用、空闲退出、崩溃回退、看门狗、防休眠路由。

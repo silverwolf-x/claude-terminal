@@ -30,6 +30,7 @@ class Alerts {
     this.pending = new Map();
     this.claimTimers = new Map();
     this.holdTimers = new Map();
+    this.delays = new Set();
     this.lastSound = { at: 0, kind: '' };
     this.repeatTimer = null;
     this.hookState = 'none';
@@ -171,7 +172,7 @@ class Alerts {
       const played = !!this.cfg('sound.enabled') && this.playSound(kind);
       if (this.cfg('sound.speak')) {
         const phrase = `${kind === 'done' ? 'Claude finished' : 'Claude needs your input'}${project ? ' in ' + project : ''}`;
-        setTimeout(() => this.speak(phrase), 600);
+        this.later(() => this.speak(phrase), 600);
       }
       if (this.cfg('notification.systemNotification') && !vscode.window.state.focused) {
         const body = this.cfg('notification.showDetails') ? message : (kind === 'done' ? 'Task complete' : 'Waiting for you');
@@ -332,14 +333,22 @@ class Alerts {
   async test(kind) {
     this.playSound(kind, true);
     const title = kind === 'done' ? 'Claude finished (test)' : 'Claude needs your input (test)';
-    if (this.cfg('sound.speak')) setTimeout(() => this.speak(title), 600);
+    if (this.cfg('sound.speak')) this.later(() => this.speak(title), 600);
     if (this.cfg('notification.systemNotification')) this.notifyDesktop(undefined, title, 'This is a test alert');
     await this.push.sendTest(kind, title);
   }
 
   /** Cancel every pending timer (held background alerts, claim delays, repeat reminders). */
+  /** A short delay (speech after the sound) that stopTimers() cancels. */
+  later(fn, ms) {
+    const t = setTimeout(() => { this.delays.delete(t); fn(); }, ms);
+    this.delays.add(t);
+  }
+
   stopTimers() {
     for (const m of [this.claimTimers, this.holdTimers]) { for (const t of m.values()) clearTimeout(t); m.clear(); }
+    for (const t of this.delays) clearTimeout(t);
+    this.delays.clear();
     clearTimeout(this.repeatTimer);
   }
 

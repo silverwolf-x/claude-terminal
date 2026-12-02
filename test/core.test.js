@@ -179,7 +179,7 @@ test('windows with Git Bash gets the shell hook, rooted at USERPROFILE; each mac
   const cmd = fast.hooks.Stop[0].hooks[0].command;
   assert.ok(cmd.startsWith('d="${USERPROFILE:-$HOME}/.claude/claude-terminal-events"'), 'not Git Bash $HOME, which may differ');
   assert.ok(!/\$\((date|od)\b/.test(cmd) && cmd.includes('$RANDOM') && cmd.includes('${EPOCHREALTIME/[.,]/}'), 'bash builtins instead of forks');
-  assert.ok(!cmd.includes('find '), 'no per-run cleanup: the extension prunes the directory');
+  assert.match(cmd, /\(\( RANDOM % 32 \)\) \|\| find "\$d" -type f -mmin \+60 -delete/, 'cleans up after itself now and then, even with the extension disabled');
   assert.ok(!hooks.hookCommand('linux').includes('RANDOM'), 'macOS/Linux keep the POSIX form');
   assert.ok(Object.values(fast.hooks).every((gs) => gs[0].hooks[0].async === true));
   assert.strictEqual(hooks.hooksStatus(fast, 'win32', bash), 'current');

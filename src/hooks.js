@@ -62,9 +62,9 @@ function findGitBash({ env = process.env, settingsEnv = {}, exists }) {
  *
  * In Git Bash every external program is a slow MSYS fork (~15 ms), so that form uses bash builtins
  * where it can: `$RANDOM` / `$EPOCHREALTIME` instead of `date` + `od | tr`, the `mkdir` only when the
- * directory is missing, and no `find` cleanup: the extension's events watcher deletes old files
- * (gc every 5 minutes), so with the extension uninstalled the directory is no longer pruned on
- * Windows. Measured: ~58 ms per event instead of ~170 ms. `tr` stays: the `read` builtin reads a pipe byte by byte (131 ms for a
+ * directory is missing, and the hour-old cleanup (`find`) on about one run in 32 — so a disabled
+ * extension still leaves no pile of event files, at a cost too small to measure. Measured: ~58 ms per
+ * event instead of ~170 ms. `tr` stays: the `read` builtin reads a pipe byte by byte (131 ms for a
  * 72 KB Stop payload). Microsecond file names also keep same-second events apart. macOS/Linux keep
  * the POSIX form: their /bin/sh may have neither `$RANDOM` nor `$EPOCHREALTIME`.
  * @param {string} platform
@@ -87,6 +87,7 @@ function hookCommand(platform, opts = {}) {
     return [
       `d="\${USERPROFILE:-$HOME}/.claude/${HOOK_MARKER}"`,
       '{ [ -d "$d" ] || mkdir -p "$d"; }',
+      '{ (( RANDOM % 32 )) || find "$d" -type f -mmin +60 -delete 2>/dev/null || true; }',
       'f="$d/${EPOCHREALTIME/[.,]/}-$$-$RANDOM$RANDOM"',
       '{ printf \'{"tid":"%s","event":\' "${CLAUDE_TERMINAL_ID:-}"; tr -d \'\\n\\r\'; echo \'}\'; } > "$f.tmp"',
       'mv -f "$f.tmp" "$f.json"',
