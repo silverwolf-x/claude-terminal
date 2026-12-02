@@ -621,6 +621,31 @@ test('a finished turn ends any wait (even when its own alert is skipped); Sessio
   assert.strictEqual(hookEvents.reduce({}, { hook_event_name: 'SessionEnd', reason: 'clear' }, 1).ended, false, '/clear: the terminal goes on with a new session');
 });
 
+test('background work outlives the turn: recorded on Stop whatever the alert, cleared when it ends', () => {
+  const turn = {};
+  const handBack = 'Another Claude session sent a message:\n<agent-message from="a1">\nreport\n</agent-message>';
+  const r = (ev, t) => hookEvents.reduce(turn, ev, t);
+  const AGENT = [{ id: 'a1', type: 'agent', status: 'running' }];
+  assert.strictEqual(r(UP('investigate with a subagent'), 1000).status, 'running');
+  const first = r(STOP({ background_tasks: AGENT }), 2000);
+  assert.strictEqual(first.status, 'done', 'your own turn still alerts done…');
+  assert.deepStrictEqual([turn.bgRunning, turn.bgSince], [1, 2000], '…but Claude is still working in the background');
+  r(UP(handBack), 3000);
+  const second = r(STOP({ background_tasks: AGENT }), 4000);
+  assert.ok(second.hold && !second.alert, 'a subagent hand-back turn is automatic, like a task notification');
+  assert.strictEqual(turn.bgSince, 4000);
+  r(STOP({ background_tasks: [] }), 5000);
+  assert.strictEqual(turn.bgRunning, undefined, 'nothing left running');
+  r(STOP({ background_tasks: AGENT }), 6000);
+  r({ hook_event_name: 'SessionStart', source: 'compact' }, 7000);
+  assert.strictEqual(turn.bgRunning, 1, 'compaction does not stop the work');
+  r({ hook_event_name: 'SessionEnd', reason: 'prompt_input_exit' }, 8000);
+  assert.strictEqual(turn.bgRunning, undefined, 'Claude exited');
+  assert.ok(hookEvents.isAutoPromptText(handBack));
+  assert.ok(hookEvents.isAutoPromptText('<agent-message from="x">hi</agent-message>'));
+  assert.ok(!hookEvents.isAutoPromptText('what does "Another Claude session sent a message:" mean?'));
+});
+
 test('task notification text and background task counting', () => {
   assert.ok(hookEvents.isAutoPromptText(note()));
   assert.ok(!hookEvents.isAutoPromptText('please explain <task-notification>'));
@@ -880,6 +905,20 @@ test('keep awake: only live, running sessions count', () => {
     now, terminalAlive: (t) => t === 'alive', mtimeOf: (f) => (f === 'recent.jsonl' ? now - 2 * min : 0),
   });
   assert.deepStrictEqual(ids, ['run', 'approved', 'mine', 'busy']);
+
+  // Between turns, background tasks keep it working — even after a "done" alert — for up to 4 hours of silence.
+  const bg = [
+    { id: 'agent', status: 'done', updatedAt: now - 40 * min, turn: { bgRunning: 1, bgSince: now - 40 * min } },
+    { id: 'quietShell', status: 'done', updatedAt: now - 3 * 60 * min, turn: { bgRunning: 1, bgSince: now - 3 * 60 * min } },
+    { id: 'subagentWriting', status: 'done', updatedAt: now - 5 * 60 * min, file: 'sub.jsonl', turn: { bgRunning: 1, bgSince: now - 5 * 60 * min } },
+    { id: 'gone', status: 'done', updatedAt: now - 5 * 60 * min, turn: { bgRunning: 1, bgSince: now - 5 * 60 * min } },
+    { id: 'closedTerm', status: 'done', updatedAt: now, terminalId: 'gone', turn: { bgRunning: 2, bgSince: now } },
+    { id: 'finished', status: 'done', updatedAt: now, turn: {} },
+  ];
+  const bgIds = keepAwake.workingSessions(bg, {
+    now, terminalAlive: (t) => t === 'alive', mtimeOf: (f) => (f === 'sub.jsonl' ? now - 5 * min : 0),
+  });
+  assert.deepStrictEqual(bgIds, ['agent', 'quietShell', 'subagentWriting']);
 });
 
 test('keep awake: one helper while wanted, released after a delay, gives up when unavailable', () => {

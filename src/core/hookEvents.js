@@ -7,11 +7,12 @@ const ASK_TOOLS = ['AskUserQuestion', 'ExitPlanMode'];
 const ASK_MATCHER = ASK_TOOLS.join('|');
 
 /**
- * Text Claude Code injects as a user turn on its own, e.g. a background task finishing or a
- * Monitor emitting an event (`<task-notification>…`). Such turns are not the human talking.
+ * Text Claude Code injects as a user turn on its own: a background task finishing or a Monitor
+ * emitting an event (`<task-notification>…`), or a background subagent handing its report back
+ * ("Another Claude session sent a message: <agent-message …>"). Such turns are not the human talking.
  */
 function isAutoPromptText(text) {
-  return /^\s*<task-notification>/.test(String(text || ''));
+  return /^\s*(?:<task-notification>|<agent-message[\s>]|Another Claude session sent a message:)/.test(String(text || ''));
 }
 
 /**
@@ -32,8 +33,10 @@ function askMessage(ev) {
 }
 
 /**
- * @typedef {{turnOpen?: boolean, turnHuman?: boolean, turnAuto?: boolean, promptAt?: number, humanPromptAt?: number, waiting?: 'ask'|'permission', waitingAt?: number}} Turn
- *   Per-session turn bookkeeping, mutated by `reduce`.
+ * @typedef {{turnOpen?: boolean, turnHuman?: boolean, turnAuto?: boolean, promptAt?: number, humanPromptAt?: number, waiting?: 'ask'|'permission', waitingAt?: number, bgRunning?: number, bgSince?: number}} Turn
+ *   Per-session turn bookkeeping, mutated by `reduce`. bgRunning: background tasks (subagents,
+ *   background shells, Monitors) the last Stop reported still running — Claude is still working
+ *   even though the turn ended, whatever the alert said (keep-awake reads it).
  * @typedef {{kind: 'done'|'attention', message: string, durationMs?: number}} Alert
  * @typedef {{
  *   status?: 'idle'|'running'|'done'|'attention',
@@ -61,6 +64,7 @@ function reduce(turn, ev, now) {
       // Compaction (auto or /compact) restarts the context but not the work: keep the turn going.
       if (ev.source === 'compact') return { ack: true };
       turn.turnOpen = false;
+      turn.bgRunning = turn.bgSince = undefined;
       turn.turnAuto = turn.turnHuman = false;
       return { status: 'idle', ack: true };
 
@@ -86,6 +90,7 @@ function reduce(turn, ev, now) {
       const message = summarize(ev.last_assistant_message || '');
       const running = runningBackgroundTasks(ev);
       if (!running) turn.humanPromptAt = undefined; // the work it started is over
+      if (running) { turn.bgRunning = running; turn.bgSince = now; } else turn.bgRunning = turn.bgSince = undefined;
       // ack: whatever the turn was waiting on (a permission, a question) is over, even when the
       // finished alert itself ends up skipped (turned off, too short, user looking).
       if (autoTurn && running > 0) {
@@ -99,6 +104,7 @@ function reduce(turn, ev, now) {
       // /clear ends one session and starts the next in the same terminal; anything else: Claude exited.
       turn.turnOpen = turn.turnAuto = turn.turnHuman = false;
       turn.waiting = undefined;
+      turn.bgRunning = turn.bgSince = undefined;
       return { status: 'idle', ack: true, ended: ev.reason !== 'clear' };
 
     case 'Notification': {

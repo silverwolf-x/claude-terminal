@@ -76,14 +76,31 @@ function refreshTree() {
   updateKeepAwake();
 }
 
-/** Hold off idle sleep while any session in this window is mid-turn (setting `power.keepAwake`). */
+/**
+ * Last write to a transcript or to its background subagents' transcripts (`<session>/subagents/*.jsonl`,
+ * where a background agent writes while the main transcript is quiet). Only asked about sessions
+ * that are working, so the few stat calls stay rare.
+ */
+function lastWrite(file) {
+  let last = 0;
+  try { last = fs.statSync(file).mtimeMs; } catch {}
+  const dir = path.join(file.replace(/\.jsonl$/, ''), 'subagents');
+  try {
+    for (const n of fs.readdirSync(dir)) {
+      if (n.endsWith('.jsonl')) try { last = Math.max(last, fs.statSync(path.join(dir, n)).mtimeMs); } catch {}
+    }
+  } catch {}
+  return last;
+}
+
+/** Hold off idle sleep while any session in this window is working (setting `power.keepAwake`). */
 function updateKeepAwake() {
   if (!keepAwake || !sessions) return;
   if (!winHelper && !cfg('power.keepAwake')) { keepAwake.stop('turned off'); return; }
   const working = keepAwakePolicy.workingSessions(sessions.values(), {
     now: Date.now(),
     terminalAlive: (tid) => terminals.has(tid),
-    mtimeOf: (file) => { try { return fs.statSync(file).mtimeMs; } catch { return 0; } },
+    mtimeOf: lastWrite,
   });
   // A turn in one of our terminals will end with an alert from this window: have the helper ready.
   if (winHelper && working.some((id) => terminals.forSession(id))) winHelper.warm();
