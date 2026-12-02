@@ -1,5 +1,9 @@
 # Changelog
 
+## 12.0.12
+- **Windows: alerts arrive about a second sooner.** Claude Code runs hooks through Git Bash when it is installed, so the hooks are now a plain shell command (~0.15 s) instead of starting PowerShell for each event (~1.3 s). Sessions are recognised sooner and each turn costs one PowerShell start-up less. Existing installs show as outdated once; click the status bar item to update. Without Git Bash nothing changes.
+- **Windows: Claude starts faster (`claudeTerminal.terminal.fastLaunch`, on by default).** It starts Claude straight from `cmd.exe` instead of typing it into your default shell, skipping the shell profile and shell integration before Claude starts (about 0.6–0.9 s faster here). Your default shell opens when Claude exits. It falls back to the normal launch when `cmd.exe` cannot find the command (a PowerShell alias, or a PATH entry only your profile adds) or the command line has cmd special characters. Turn it off if Claude needs environment variables or a proxy that your shell profile sets.
+
 ## 12.0.11
 - **Fixed: "Claude finished" stayed in the status bar after turning finish alerts off,** and clicking it opened a *"would run it twice"* dialog whose *Cancel* left everything as it was. Turning `notification.onDone` / `onAttention` off now clears what is already showing (status bar, badge, phone push, repeat sound), and a cancelled dialog clears the alert it came from.
 - **Only the window that runs a session shows its alert.** Another window with the same folder open no longer shows a bell that could only lead to that dialog.
