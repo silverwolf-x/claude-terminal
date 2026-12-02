@@ -328,6 +328,9 @@
 				}
 			]
 		},
+		"configurationDefaults": {
+			"terminal.integrated.confirmOnExit": "hasChildProcesses"
+		},
 		"configuration": [
 			{
 				"title": "Terminal",
