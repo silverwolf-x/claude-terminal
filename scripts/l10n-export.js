@@ -79,7 +79,7 @@ if (require.main === module) {
   const text = serialize(extract());
   if (process.argv.includes('--check')) {
     const cur = fs.existsSync(BUNDLE) ? fs.readFileSync(BUNDLE, 'utf8').replace(/\r\n/g, '\n') : '';
-    if (cur !== text) { console.error('l10n/bundle.l10n.json is out of date: run npm run l10n:export'); process.exit(1); }
+    if (cur !== text) { console.error('l10n/bundle.l10n.json is out of date: run pnpm run l10n:export'); process.exit(1); }
   } else {
     fs.mkdirSync(path.dirname(BUNDLE), { recursive: true });
     fs.writeFileSync(BUNDLE, text);

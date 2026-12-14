@@ -40,10 +40,10 @@
 	"scripts": {
 		"lint": "eslint .",
 		"test": "node --test test/",
-		"check": "npm run lint && npm test",
+		"check": "pnpm run lint && pnpm test",
 		"icon": "node scripts/make-icon.js",
 		"l10n:export": "node scripts/l10n-export.js",
-		"package": "npx -y @vscode/vsce package",
+		"package": "pnpm dlx @vscode/vsce package --no-dependencies",
 		"vscode:uninstall": "node ./src/uninstall.js",
 		"test:core": "node --test test/core.test.js"
 	},
@@ -676,5 +676,6 @@
 		"@eslint/js": "^10.0.1",
 		"eslint": "^10.13.0",
 		"globals": "^17.13.0"
-	}
+	},
+	"packageManager": "pnpm@12.29.0"
 }

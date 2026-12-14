@@ -14,10 +14,11 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v7
         with:
           node-version: 20
-          cache: npm
+          cache: pnpm
       - name: Tag must match package.json version
         run: |
           v=$(node -p "require('./package.json').version")
@@ -25,9 +26,9 @@ jobs:
             echo "::error::tag $GITHUB_REF_NAME does not match package.json version $v"
             exit 1
           fi
-      - run: npm ci
-      - run: npm run check
-      - run: npx -y @vscode/vsce package
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run check
+      - run: pnpm dlx @vscode/vsce package --no-dependencies
       - name: Release notes from CHANGELOG.md
         run: |
           v=$(node -p "require('./package.json').version")

@@ -16,13 +16,14 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v7
         with:
           node-version: 20
-          cache: npm
-      - run: npm ci
-      - run: npm run check
-      - run: npx -y @vscode/vsce package
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run check
+      - run: pnpm dlx @vscode/vsce package --no-dependencies
       - uses: actions/upload-artifact@v7
         with:
           name: vsix

@@ -59,7 +59,7 @@ test('every displayed manifest string is a %key% defined in package.nls.json', (
   assert.strictEqual(pkg.l10n, './l10n');
 });
 
-test('l10n/bundle.l10n.json matches the l10n.t() calls in src (npm run l10n:export)', () => {
+test('l10n/bundle.l10n.json matches the l10n.t() calls in src (pnpm run l10n:export)', () => {
   assert.strictEqual(fs.readFileSync(BUNDLE, 'utf8').replace(/\r\n/g, '\n'), serialize(extract()));
 });
 

@@ -2,7 +2,7 @@
 // extension host plugs in `vscode.l10n` on activation, which looks them up in l10n/bundle.l10n.<locale>.json.
 // Modules that never import vscode (core, push, util, …) translate through here too; until `use` is
 // called (unit tests, out-of-host code) every string stays English with its placeholders filled in.
-// Call it as `l10n.t('literal')`: the bundle extractor (npm run l10n:export) only sees literal arguments.
+// Call it as `l10n.t('literal')`: the bundle extractor (pnpm run l10n:export) only sees literal arguments.
 // See .agents/notes/implemented/architecture/2026-12-02-i18n.md.
 
 /** @type {{t: Function} | null} */

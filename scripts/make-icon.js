@@ -1,5 +1,5 @@
 // Generates icon.png: the base icon (scripts/icon-base.png) with a terminal badge in the bottom-right.
-// Run: npm run icon
+// Run: pnpm run icon
 const fs = require('fs');
 const path = require('path');
 const zlib = require('zlib');
