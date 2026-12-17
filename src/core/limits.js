@@ -1,7 +1,7 @@
 // Claude subscription plan limits (5-hour, weekly and Fable weekly windows) for the OAuth tokens
-// configured locally, and the per-minute rate limits left on Claude Platform API keys. Anthropic
-// reports plan limits only as `anthropic-ratelimit-unified-*` response headers, so a check is the
-// smallest possible request (max_tokens 1). Fable is the only model with a
+// configured locally, and whether Claude Platform API keys still work (spend: see apiSpend.js).
+// Anthropic reports plan limits only as `anthropic-ratelimit-unified-*` response headers, so a check
+// is the smallest possible request (max_tokens 1). Fable is the only model with a
 // weekly limit of its own (`7d_oi`), and it comes back only for a request to Fable, so Fable is tried
 // first and Haiku is the fallback.
 // Tokens and keys are only ever sent to api.anthropic.com and never logged.
@@ -13,7 +13,7 @@ const PROBE_URL = 'https://api.anthropic.com/v1/messages';
 const PROBE_MODELS = ['claude-fable-5-2', 'claude-haiku-4-5', 'claude-haiku-5-5'];
 const OAUTH_PREFIX = 'sk-ant-oat';
 const ACTIVE_ENV = 'CLAUDE_CODE_OAUTH_TOKEN';
-/** Claude Platform (API) keys: pay-as-you-go, reported by plain per-minute rate-limit headers. */
+/** Claude Platform (API) keys: pay-as-you-go from the organization's credit. */
 const API_PREFIX = 'sk-ant-api';
 const API_KEY_ENV = 'ANTHROPIC_API_KEY';
 /** Cheapest first; a model the user has configured goes before these (limits are per model class). */
@@ -96,32 +96,6 @@ function findApiKeys({ settings, env } = {}) {
   return out;
 }
 
-const API_WINDOW_IDS = ['requests', 'input-tokens', 'output-tokens', 'tokens'];
-
-/**
- * Parse `anthropic-ratelimit-{requests,input-tokens,output-tokens,tokens}-{limit,remaining,reset}`
- * headers of a Claude Platform response. `utilization` is the share already used (1 - remaining/limit),
- * so a window reads like a plan-limit window; `resetAt` is when the allowance is full again.
- * @param {Record<string, string>} h lower-case header name -> value
- * @returns {{windows: {id: string, limit: number, remaining: number, utilization: number, resetAt?: number}[]} | null}
- */
-function parseApiLimitHeaders(h) {
-  const windows = [];
-  for (const id of API_WINDOW_IDS) {
-    const get = (k) => h?.[`anthropic-ratelimit-${id}-${k}`];
-    if (get('limit') === undefined || get('remaining') === undefined) continue;
-    const limit = Number(get('limit'));
-    const remaining = Number(get('remaining'));
-    if (!(limit > 0) || !Number.isFinite(remaining)) continue;
-    const resetAt = Date.parse(get('reset'));
-    windows.push({
-      id, limit, remaining: Math.max(0, remaining),
-      utilization: Math.min(1, Math.max(0, 1 - remaining / limit)),
-      ...(Number.isFinite(resetAt) ? { resetAt } : {}),
-    });
-  }
-  return windows.length ? { windows } : null;
-}
 
 function errorText(status, body) {
   let msg = '';
@@ -177,12 +151,11 @@ async function probeLimits(token, { fetchImpl = globalThis.fetch, timeoutMs = 15
 }
 
 /**
- * One limit check for a Claude Platform key: a 1-token request whose rate-limit headers (also on a 429)
- * say how much of the per-minute allowance is left and when it refills. Anthropic has no balance
- * endpoint for a normal key, so this is the only quota it reports. The request is a plain API call:
- * no Claude Code system prompt or user agent, which Anthropic bills against paid credit only.
+ * Whether a Claude Platform key works: a plain 1-token request (no Claude Code system prompt or user
+ * agent, which Anthropic bills against paid credit only). A 429 means the key works but is busy.
  * @param {string} key
  * @param {{model?: string}} [opts] a model the user works with, tried first
+ * @returns {Promise<{ok: true, checkedAt: number} | {ok: false, error: string, checkedAt: number}>}
  */
 async function probeApiKey(key, { model: preferred, fetchImpl = globalThis.fetch, timeoutMs = 15000, now = Date.now } = {}) {
   let lastError = '';
@@ -203,15 +176,12 @@ async function probeApiKey(key, { model: preferred, fetchImpl = globalThis.fetch
     } finally {
       clearTimeout(timer);
     }
-    const h = {};
-    res.headers.forEach((v, k) => { h[k.toLowerCase()] = v; });
-    const parsed = parseApiLimitHeaders(h);
     const body = await res.text().catch(() => '');
-    if (parsed) return { ok: true, ...parsed, checkedAt: now() };
+    if ((res.status >= 200 && res.status < 300) || res.status === 429) return { ok: true, checkedAt: now() };
     lastError = errorText(res.status, body);
     if (res.status === 401 || /credit balance/i.test(body)) break; // the key or its credit is the problem, not the model
   }
-  return { ok: false, error: lastError || l10n.t('no limit information returned'), checkedAt: now() };
+  return { ok: false, error: lastError || l10n.t('no answer'), checkedAt: now() };
 }
 
 /** How many of `width` meter cells a fraction fills: 14 of 20 for 0.7 (clamped to 0..width). */
@@ -239,4 +209,4 @@ function formatAt(at, now = Date.now()) {
   return d.toDateString() === new Date(now).toDateString() ? time : `${d.toLocaleDateString(loc, { weekday: 'short' })} ${time}`;
 }
 
-module.exports = { PROBE_MODELS, API_PROBE_MODELS, ACTIVE_ENV, findTokens, findApiKeys, parseLimitHeaders, parseApiLimitHeaders, probeLimits, probeApiKey, filledCells, formatIn, formatAt };
+module.exports = { PROBE_MODELS, API_PROBE_MODELS, ACTIVE_ENV, findTokens, findApiKeys, parseLimitHeaders, probeLimits, probeApiKey, filledCells, formatIn, formatAt };

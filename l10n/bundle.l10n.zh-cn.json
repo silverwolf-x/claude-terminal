@@ -118,10 +118,6 @@
 	"no Claude subscription token ({0}) or API key ({1}) in {2} or {3}.": "{2} 和 {3} 中没有 Claude 订阅 token（{0}）或 API key（{1}）。",
 	"(all {0} tokens)": "（全部 {0} 个 token）",
 	"+{0} not checked": "另 {0} 个未检查",
-	"API limits": "API 限额",
-	"Requests": "请求数",
-	"Input tokens": "输入 token",
-	"Output tokens": "输出 token",
 	"{0} API list prices": "按 {0} API 标价估算",
 	"built-in API list prices": "按内置 API 标价估算",
 	"limits checked {0}": "限额检查于 {0}",
@@ -132,5 +128,15 @@
 	"just now": "刚刚",
 	"{0}m ago": "{0} 分钟前",
 	"{0}h ago": "{0} 小时前",
-	"{0}d ago": "{0} 天前"
+	"{0}d ago": "{0} 天前",
+	"Admin key invalid": "Admin key 无效",
+	"unreadable answer": "返回内容无法解析",
+	"no answer": "没有响应",
+	"API credit": "API 额度",
+	"Add an Admin key ({0}) as {1} in {2} to see the dollars spent.": "在 {2} 里把 Admin key（{0}）填为 {1}，即可看到花了多少美元。",
+	"resets {0}": "{0} 重置",
+	"{0} tokens unpriced": "{0} token 无标价",
+	"{0} left": "剩 {0}",
+	"This month": "本月",
+	"Today": "今日"
 }

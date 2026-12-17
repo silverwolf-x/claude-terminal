@@ -3,7 +3,7 @@
 	"displayName": "Claude Terminal",
 	"publisher": "cjnoname",
 	"description": "%extension.description%",
-	"version": "12.0.18",
+	"version": "12.0.19",
 	"icon": "icon.png",
 	"license": "MIT",
 	"repository": {
@@ -657,6 +657,12 @@
 						"default": 15,
 						"minimum": 0,
 						"markdownDescription": "%config.usage.limitsRefreshMinutes.markdownDescription%"
+					},
+					"claudeTerminal.usage.apiMonthlyBudget": {
+						"type": "number",
+						"default": 0,
+						"minimum": 0,
+						"markdownDescription": "%config.usage.apiMonthlyBudget.markdownDescription%"
 					}
 				}
 			},

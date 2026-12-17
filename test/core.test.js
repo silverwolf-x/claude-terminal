@@ -764,6 +764,7 @@ test('events watcher: stop/start while starting leaves exactly one watcher', asy
 
 // ── plan limits ──
 const limits = require('../src/core/limits');
+const apiSpend = require('../src/core/apiSpend');
 const OAT = (n) => `sk-ant-oat01-${String(n).repeat(20)}`;
 // The header set a real check returned (values from an actual response).
 const REAL_HEADERS = {
@@ -906,24 +907,11 @@ test('API keys: ANTHROPIC_API_KEY from settings, then the environment, in use fi
   assert.deepStrictEqual(limits.findApiKeys({ settings: { env: 'nope' }, env: { ANTHROPIC_API_KEY: 'not-a-key' } }), []);
 });
 
-test('API keys: rate-limit headers → what is left and when it refills', () => {
-  const l = limits.parseApiLimitHeaders(API_HEADERS);
-  assert.deepStrictEqual(l.windows.map((w) => w.id), ['requests', 'input-tokens', 'output-tokens', 'tokens']);
-  const input = l.windows.find((w) => w.id === 'input-tokens');
-  assert.deepStrictEqual([input.limit, input.remaining, input.utilization], [2000000, 1500000, 0.25]);
-  assert.strictEqual(input.resetAt, Date.parse('2026-12-17T18:09:47Z'));
-  assert.strictEqual(l.windows.find((w) => w.id === 'output-tokens').utilization, 0);
-  assert.strictEqual(limits.parseApiLimitHeaders({ 'anthropic-ratelimit-requests-limit': '0', 'anthropic-ratelimit-requests-remaining': '0' }), null, 'no limit, no window');
-  assert.strictEqual(limits.parseApiLimitHeaders({ 'content-type': 'application/json' }), null);
-  assert.strictEqual(limits.parseApiLimitHeaders({ 'anthropic-ratelimit-requests-limit': '50', 'anthropic-ratelimit-requests-remaining': '0' }).windows[0].utilization, 1);
-});
-
 test('API keys: probe is a plain 1-token request (no Claude Code identity), keeps the key out of errors', async () => {
   const res = (status, headers, body = '{}') => ({ status, headers: new Map(Object.entries(headers)), text: async () => body });
   const calls = [];
   const ok = await limits.probeApiKey(API_KEY(0), { model: 'claude-opus-5-5', fetchImpl: async (url, init) => { calls.push([url, init]); return res(200, API_HEADERS); } });
-  assert.ok(ok.ok);
-  assert.strictEqual(ok.windows.length, 4);
+  assert.strictEqual(ok.ok, true);
   const [url, init] = calls[0];
   const body = JSON.parse(init.body);
   assert.strictEqual(url, 'https://api.anthropic.com/v1/messages');
@@ -942,8 +930,75 @@ test('API keys: probe is a plain 1-token request (no Claude Code identity), keep
   const bad = await limits.probeApiKey(API_KEY(0), { fetchImpl: async () => res(401, {}, '{"error":{"message":"invalid x-api-key"}}') });
   assert.match(bad.error, /^token invalid or expired/);
   assert.doesNotMatch(JSON.stringify([broke, bad]), /sk-ant/);
-  const limited = await limits.probeApiKey(API_KEY(0), { fetchImpl: async () => res(429, { ...API_HEADERS, 'anthropic-ratelimit-requests-remaining': '0' }) });
-  assert.deepStrictEqual([limited.ok, limited.windows[0].remaining], [true, 0], 'a 429 still carries the allowance');
+  const busy = await limits.probeApiKey(API_KEY(0), { fetchImpl: async () => res(429, API_HEADERS) });
+  assert.strictEqual(busy.ok, true, 'rate limited still means the key works');
+});
+
+// What the Admin API really returned for an organization (shapes from actual responses).
+const ADMIN_KEY = 'sk-ant-admin01-' + 'a'.repeat(20);
+const usageRow = (model, o = {}) => ({
+  uncached_input_tokens: 0, cache_creation: { ephemeral_1h_input_tokens: 0, ephemeral_5m_input_tokens: 0 },
+  cache_read_input_tokens: 0, output_tokens: 0, server_tool_use: { web_search_requests: 0 }, model, ...o,
+});
+const bucket = (startIso, results) => ({ starting_at: startIso, ending_at: startIso, results });
+const priceOf = (m) => usage.resolvePrice(m, {}, null);
+
+test('API spend: the Admin key from settings, then the environment, then any sk-ant-admin value', () => {
+  assert.deepStrictEqual(apiSpend.findAdminKey({ settings: { env: { ANTHROPIC_ADMIN_KEY: ADMIN_KEY } }, env: { ANTHROPIC_ADMIN_KEY: ADMIN_KEY + 'x' } }), { name: 'ANTHROPIC_ADMIN_KEY', token: ADMIN_KEY });
+  assert.strictEqual(apiSpend.findAdminKey({ env: { ANTHROPIC_ADMIN_KEY: ADMIN_KEY } }).token, ADMIN_KEY);
+  assert.strictEqual(apiSpend.findAdminKey({ settings: { env: { MY_ADMIN: ADMIN_KEY, ANTHROPIC_API_KEY: API_KEY(0) } } }).name, 'MY_ADMIN');
+  assert.strictEqual(apiSpend.findAdminKey({ settings: { env: { ANTHROPIC_ADMIN_KEY: API_KEY(0) } } }), null, 'a normal key is not an Admin key');
+});
+
+test('API spend: cost_report amounts are cents; usage is priced per model like Claude Code transcripts', () => {
+  const day = Date.parse('2026-12-02T00:00:00Z');
+  const cost = apiSpend.costByDay([bucket('2026-12-02T00:00:00Z', [{ amount: '123.45', currency: 'USD' }, { amount: '100', currency: 'USD' }]), bucket('2026-12-03T00:00:00Z', [])]);
+  close(cost.get(day), 2.2345);
+  assert.strictEqual(cost.has(day + 864e5), false, 'a day without rows is unknown, not $0');
+  const u = apiSpend.usageCostByDay([bucket('2026-12-02T05:00:00Z', [
+    usageRow('claude-sonnet-4-5', { uncached_input_tokens: 1e6, output_tokens: 1e6, cache_read_input_tokens: 1e6, cache_creation: { ephemeral_5m_input_tokens: 1e6, ephemeral_1h_input_tokens: 1e6 }, server_tool_use: { web_search_requests: 10 } }),
+    usageRow('some-other-model', { output_tokens: 500 }),
+  ])], priceOf);
+  close(u.byDay.get(day), 3 + 15 + 0.3 + 3.75 + 6 + 0.1);
+  assert.strictEqual(u.unpricedByDay.get(day), 500);
+});
+
+test('API spend: Anthropic dollars for finished days, list prices for today and days not billed yet', async () => {
+  const now = Date.parse('2026-12-04T15:00:00Z');
+  const urls = [];
+  const reply = (json) => ({ status: 200, text: async () => JSON.stringify(json) });
+  const fetchImpl = async (url, init) => {
+    urls.push(url);
+    assert.strictEqual(init.headers['x-api-key'], ADMIN_KEY);
+    const q = new URL(url).searchParams;
+    if (url.includes('/cost_report')) {
+      // two pages: Dec 1 billed, Dec 2 billed, Dec 3 not billed yet
+      return q.get('page') ? reply({ data: [bucket('2026-12-02T00:00:00Z', [{ amount: '250', currency: 'USD' }]), bucket('2026-12-03T00:00:00Z', [])], has_more: false })
+        : reply({ data: [bucket('2026-12-01T00:00:00Z', [{ amount: '1000', currency: 'USD' }])], has_more: true, next_page: 'p2' });
+    }
+    if (q.get('bucket_width') === '1d') return reply({ data: [bucket('2026-12-03T00:00:00Z', [usageRow('claude-haiku-4-5', { output_tokens: 1e6 })])], has_more: false });
+    return reply({ data: [bucket('2026-12-04T14:00:00Z', [usageRow('claude-haiku-4-5', { uncached_input_tokens: 1e6 })])], has_more: false });
+  };
+  const s = await apiSpend.fetchSpend(ADMIN_KEY, { priceOf, now: () => now, fetchImpl });
+  assert.strictEqual(s.ok, true);
+  close(s.month, 10 + 2.5 + 5 + 1);
+  close(s.today, 1);
+  assert.strictEqual(s.estimated, true);
+  assert.strictEqual(s.resetsAt, Date.parse('2027-01-01T00:00:00Z'));
+  const cost = new URL(urls.find((u) => u.includes('/cost_report'))).searchParams;
+  assert.deepStrictEqual([cost.get('starting_at'), cost.get('ending_at'), cost.get('bucket_width')], ['2026-12-01T00:00:00Z', '2026-12-04T00:00:00Z', '1d']);
+  assert.ok(urls.every((u) => u.startsWith('https://api.anthropic.com/v1/organizations/')));
+
+  const first = await apiSpend.fetchSpend(ADMIN_KEY, { priceOf, now: () => Date.parse('2026-12-01T08:00:00Z'), fetchImpl: async (url) => {
+    assert.ok(!url.includes('/cost_report'), 'nothing is billed yet on the 1st');
+    return reply({ data: [], has_more: false });
+  } });
+  assert.deepStrictEqual([first.ok, first.month, first.estimated], [true, 0, false]);
+
+  const denied = await apiSpend.fetchSpend(ADMIN_KEY, { priceOf, fetchImpl: async () => ({ status: 401, text: async () => '{"error":{"message":"invalid x-api-key ' + ADMIN_KEY + '"}}' }) });
+  assert.strictEqual(denied.ok, false);
+  assert.match(denied.error, /^Admin key invalid/);
+  assert.doesNotMatch(denied.error, /sk-ant/);
 });
 
 test('usage cost is split by token kind and adds up', () => {

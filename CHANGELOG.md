@@ -1,5 +1,9 @@
 # Changelog
 
+## 12.0.19
+- **API credit in dollars.** The per-minute request and token counts are gone from the usage tooltip. With an Admin key (`sk-ant-admin…`, as `ANTHROPIC_ADMIN_KEY` in `~/.claude/settings.json` `env`) it shows what your Claude Console organization spent on the API this month and today. Finished days are Anthropic's own figures; today is the token usage at API list prices (`≈`). Set `claudeTerminal.usage.apiMonthlyBudget` (for example `100` for the API credit included with Max) to see the same meter as the plan limits, the share spent, what is left and when it resets. Anthropic has no balance endpoint, and a normal API key may not read billing data at all; an Admin key cannot call models, so it cannot spend credit. A key that no longer works is still listed with the reason, such as *out of credit*.
+- The status bar shows `API 13%` of the budget, or `API $12.50` without one, while `ANTHROPIC_API_KEY` is in use.
+
 ## 12.0.18
 - Consistent meters: the API key table now fills its meters with the share *used*, like the plan limits, with the share beside it and `remaining/limit` and the refill time below. The status bar shows `API 2%` (used) instead of `API 98% left`.
 
