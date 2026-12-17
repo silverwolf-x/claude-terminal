@@ -1,5 +1,8 @@
 # Changelog
 
+## 12.0.17
+- Usage tooltip polish: a share is never shown above 100% (a window at 102% reads 100%), and the API table heading is shorter (*API limits*), so it no longer wraps onto two lines.
+
 ## 12.0.16
 - **API keys show what is left.** For a Claude Platform key (`ANTHROPIC_API_KEY`, `sk-ant-api…`, from `~/.claude/settings.json` `env` or the environment), the usage tooltip now has an *API key limits* table: the requests, input-token, output-token and token allowances left, as a meter and `remaining/limit`, and the time each refills. While an API key is set (Claude Code prefers it to a subscription), the status bar shows its tightest allowance, such as `API 98% left`. Anthropic has no balance endpoint for an API key, so a prepaid amount cannot be shown; a key without credit reads *out of credit*. The check is one plain 1-token request to `api.anthropic.com` with your `ANTHROPIC_MODEL` (else Haiku), repeated like the plan-limits check.
 - Development moved from npm to pnpm (`pnpm-lock.yaml` replaces `package-lock.json`); `pnpm run check` runs lint and tests.

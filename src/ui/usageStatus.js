@@ -25,7 +25,7 @@ const kinds = () => [
 const money = (x) => `$${x.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 /** At most n characters (escaped for a table cell): long names and messages must not widen a column. */
 const clip = (s, n) => cell(String(s).length > n ? `${String(s).slice(0, n - 1)}…` : s);
-const pct = (u) => `${Math.round(u * 100)}%`;
+const pct = (u) => `${Math.min(100, Math.max(0, Math.round(u * 100)))}%`;
 /** Escape text placed inside a markdown table cell. */
 const cell = (s) => String(s).replace(/([\\|*_`[\]<>])/g, '\\$1');
 /** A limit window's state, by the same thresholds that tint the status bar item. */
@@ -316,7 +316,7 @@ class UsageStatus {
    * such a key, so a key without credit shows up as a failed check instead.
    */
   renderApiLimits(md) {
-    const heading = l10n.t('API key limits');
+    const heading = l10n.t('API limits');
     const columns = [
       { head: l10n.t('Requests'), id: 'requests' },
       { head: l10n.t('Input tokens'), id: 'input-tokens' },

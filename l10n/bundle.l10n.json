@@ -164,7 +164,7 @@
 	"no Claude subscription token ({0}) or API key ({1}) in {2} or {3}.": "no Claude subscription token ({0}) or API key ({1}) in {2} or {3}.",
 	"(all {0} tokens)": "(all {0} tokens)",
 	"+{0} not checked": "+{0} not checked",
-	"API key limits": "API key limits",
+	"API limits": "API limits",
 	"Requests": "Requests",
 	"Input tokens": "Input tokens",
 	"Output tokens": "Output tokens",

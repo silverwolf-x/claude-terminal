@@ -119,7 +119,7 @@
 	"no Claude subscription token ({0}) or API key ({1}) in {2} or {3}.": "{2} 和 {3} 中没有 Claude 订阅 token（{0}）或 API key（{1}）。",
 	"(all {0} tokens)": "（全部 {0} 个 token）",
 	"+{0} not checked": "另 {0} 个未检查",
-	"API key limits": "API key 限额",
+	"API limits": "API 限额",
 	"Requests": "请求数",
 	"Input tokens": "输入 token",
 	"Output tokens": "输出 token",
