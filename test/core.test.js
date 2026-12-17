@@ -874,6 +874,78 @@ test('plan limits: bars and countdowns', () => {
   assert.match(limits.formatAt(new Date(2026, 11, 2, 23, 50).getTime(), late), /^(11|23):50/);
 });
 
+// What a plain Claude Platform request really returned (values from an actual response).
+const API_KEY = (n) => `sk-ant-api03-${String(n).repeat(20)}`;
+const API_HEADERS = {
+  'anthropic-ratelimit-input-tokens-limit': '2000000',
+  'anthropic-ratelimit-input-tokens-remaining': '1500000',
+  'anthropic-ratelimit-input-tokens-reset': '2026-12-17T18:09:47Z',
+  'anthropic-ratelimit-output-tokens-limit': '400000',
+  'anthropic-ratelimit-output-tokens-remaining': '400000',
+  'anthropic-ratelimit-output-tokens-reset': '2026-12-17T18:09:47Z',
+  'anthropic-ratelimit-requests-limit': '4000',
+  'anthropic-ratelimit-requests-remaining': '3999',
+  'anthropic-ratelimit-requests-reset': '2026-12-17T18:09:46Z',
+  'anthropic-ratelimit-tokens-limit': '2400000',
+  'anthropic-ratelimit-tokens-remaining': '1900000',
+  'anthropic-ratelimit-tokens-reset': '2026-12-17T18:09:47Z',
+};
+
+test('API keys: ANTHROPIC_API_KEY from settings, then the environment, in use first, no duplicates', () => {
+  const found = limits.findApiKeys({
+    settings: { env: { SPARE_KEY: API_KEY(1), ANTHROPIC_API_KEY: API_KEY(0), SAME: API_KEY(0), CLAUDE_CODE_OAUTH_TOKEN: OAT(0), OTHER: 42 } },
+    env: { ANTHROPIC_API_KEY: API_KEY(2) },
+  });
+  assert.deepStrictEqual(found.map((t) => [t.name, t.source, !!t.active]), [
+    ['ANTHROPIC_API_KEY', 'settings.json', true],
+    ['ANTHROPIC_API_KEY', 'environment', false],
+    ['SPARE_KEY', 'settings.json', false],
+  ]);
+  assert.strictEqual(limits.findApiKeys({ env: { ANTHROPIC_API_KEY: API_KEY(2) } })[0].active, true);
+  assert.strictEqual(limits.findApiKeys({ settings: { env: { ANTHROPIC_API_KEY1: API_KEY(3) } } })[0].active ?? false, false, 'a key under another name is not what Claude Code reads');
+  assert.deepStrictEqual(limits.findApiKeys({ settings: { env: 'nope' }, env: { ANTHROPIC_API_KEY: 'not-a-key' } }), []);
+});
+
+test('API keys: rate-limit headers → what is left and when it refills', () => {
+  const l = limits.parseApiLimitHeaders(API_HEADERS);
+  assert.deepStrictEqual(l.windows.map((w) => w.id), ['requests', 'input-tokens', 'output-tokens', 'tokens']);
+  const input = l.windows.find((w) => w.id === 'input-tokens');
+  assert.deepStrictEqual([input.limit, input.remaining, input.utilization], [2000000, 1500000, 0.25]);
+  assert.strictEqual(input.resetAt, Date.parse('2026-12-17T18:09:47Z'));
+  assert.strictEqual(l.windows.find((w) => w.id === 'output-tokens').utilization, 0);
+  assert.strictEqual(limits.parseApiLimitHeaders({ 'anthropic-ratelimit-requests-limit': '0', 'anthropic-ratelimit-requests-remaining': '0' }), null, 'no limit, no window');
+  assert.strictEqual(limits.parseApiLimitHeaders({ 'content-type': 'application/json' }), null);
+  assert.strictEqual(limits.parseApiLimitHeaders({ 'anthropic-ratelimit-requests-limit': '50', 'anthropic-ratelimit-requests-remaining': '0' }).windows[0].utilization, 1);
+});
+
+test('API keys: probe is a plain 1-token request (no Claude Code identity), keeps the key out of errors', async () => {
+  const res = (status, headers, body = '{}') => ({ status, headers: new Map(Object.entries(headers)), text: async () => body });
+  const calls = [];
+  const ok = await limits.probeApiKey(API_KEY(0), { model: 'claude-opus-5-5', fetchImpl: async (url, init) => { calls.push([url, init]); return res(200, API_HEADERS); } });
+  assert.ok(ok.ok);
+  assert.strictEqual(ok.windows.length, 4);
+  const [url, init] = calls[0];
+  const body = JSON.parse(init.body);
+  assert.strictEqual(url, 'https://api.anthropic.com/v1/messages');
+  assert.deepStrictEqual([body.model, body.max_tokens, body.system], ['claude-opus-5-5', 1, undefined]);
+  assert.strictEqual(init.headers['x-api-key'], API_KEY(0));
+  assert.strictEqual(init.headers.authorization, undefined);
+  assert.doesNotMatch(JSON.stringify(init.headers), /claude/i, 'a Claude Code identity is billed against paid credit only');
+
+  const models = [];
+  await limits.probeApiKey(API_KEY(0), { model: 'opus', fetchImpl: async (u, i) => { models.push(JSON.parse(i.body).model); return res(404, {}, '{"error":{"message":"model not found"}}'); } });
+  assert.deepStrictEqual(models, limits.API_PROBE_MODELS, 'an alias is not a model id: only the cheap ones are tried, in order');
+
+  let tries = 0;
+  const broke = await limits.probeApiKey(API_KEY(0), { fetchImpl: async () => { tries++; return res(400, {}, '{"error":{"message":"Your credit balance is too low to access the Anthropic API."}}'); } });
+  assert.deepStrictEqual([broke.ok, broke.error, tries], [false, 'out of credit', 1]);
+  const bad = await limits.probeApiKey(API_KEY(0), { fetchImpl: async () => res(401, {}, '{"error":{"message":"invalid x-api-key"}}') });
+  assert.match(bad.error, /^token invalid or expired/);
+  assert.doesNotMatch(JSON.stringify([broke, bad]), /sk-ant/);
+  const limited = await limits.probeApiKey(API_KEY(0), { fetchImpl: async () => res(429, { ...API_HEADERS, 'anthropic-ratelimit-requests-remaining': '0' }) });
+  assert.deepStrictEqual([limited.ok, limited.windows[0].remaining], [true, 0], 'a 429 still carries the allowance');
+});
+
 test('usage cost is split by token kind and adds up', () => {
   const u = { input_tokens: 1000, output_tokens: 2000, cache_read_input_tokens: 1e6, cache_creation_input_tokens: 3000, cache_creation: { ephemeral_1h_input_tokens: 1000 } };
   const t = usage.usageFromText(usageLine('a', '2026-01-01T01:00:00Z', 'claude-sonnet-4-5', u), 0);

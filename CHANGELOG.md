@@ -1,5 +1,9 @@
 # Changelog
 
+## 12.0.16
+- **API keys show what is left.** For a Claude Platform key (`ANTHROPIC_API_KEY`, `sk-ant-api…`, from `~/.claude/settings.json` `env` or the environment), the usage tooltip now has an *API key limits* table: the requests, input-token, output-token and token allowances left, as a meter and `remaining/limit`, and the time each refills. While an API key is set (Claude Code prefers it to a subscription), the status bar shows its tightest allowance, such as `API 98% left`. Anthropic has no balance endpoint for an API key, so a prepaid amount cannot be shown; a key without credit reads *out of credit*. The check is one plain 1-token request to `api.anthropic.com` with your `ANTHROPIC_MODEL` (else Haiku), repeated like the plan-limits check.
+- Development moved from npm to pnpm (`pnpm-lock.yaml` replaces `package-lock.json`); `pnpm run check` runs lint and tests.
+
 ## 12.0.15
 - **Simplified Chinese.** The extension follows VS Code's display language: settings, commands, the Sessions view, status bar items, dialogs, notifications and phone pushes are translated, and times use that language's format. English stays the default for every other language. Voice announcements stay in English, because a system without a Chinese voice would read them garbled or not at all. To contribute a language, see *Translations* in the README.
 - **A compact usage tooltip that holds up with many models and tokens.**

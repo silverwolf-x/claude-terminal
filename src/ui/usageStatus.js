@@ -1,5 +1,6 @@
-// Status bar item: today's token usage (all sessions) with a cost estimate, and the plan limits
-// (5-hour / weekly windows) of the Claude subscription tokens configured in ~/.claude.
+// Status bar item: today's token usage (all sessions) with a cost estimate, the plan limits
+// (5-hour / weekly windows) of the Claude subscription tokens configured in ~/.claude, and the
+// rate limits left on its Claude Platform API keys (ANTHROPIC_API_KEY).
 const vscode = require('vscode');
 const fs = require('fs');
 const path = require('path');
@@ -48,6 +49,8 @@ const meter = (fraction, level = 'ok', cells = METER_CELLS) => {
 const modelName = (m) => clip(String(m).replace(/^.*\//, '').replace(/^claude-/, '').replace(/-\d{8}$/, ''), 20);
 /** The window closest to its limit. */
 const fullest = (ws) => ws.reduce((a, b) => (!a || b.utilization > a.utilization ? b : a), null);
+/** The API-key window with the least left. */
+const tightest = (ws) => fullest(ws);
 /** `five_hour` / `seven_day` (representative claim) → window id `5h` / `7d`. */
 const claimToWindow = (c) => String(c || '').replace(/^five_hour/, '5h').replace(/^seven_day/, '7d');
 
@@ -74,6 +77,8 @@ class UsageStatus {
     this.totals = null;
     /** @type {{name: string, active: boolean, ok: boolean, windows?: object[], representative?: string, error?: string, checkedAt: number}[]} */
     this.limits = [];
+    /** Claude Platform keys: per-minute allowance left (requests, tokens) and when it refills. */
+    this.apiLimits = [];
     this.limitsAt = 0;
     this.limitsBusy = false;
     this.limitsTimer = null;
@@ -139,12 +144,19 @@ class UsageStatus {
       this.limitsTimer = setInterval(() => this.refreshLimits(), Math.max(1, mins) * 60 * 1000);
       this.limitsTimer.unref?.();
     }
-    if (!this.cfg('usage.showLimits') && this.limits.length) { this.limits = []; if (this.totals) this.render(this.totals); }
+    if (!this.cfg('usage.showLimits') && (this.limits.length || this.apiLimits.length)) { this.limits = []; this.apiLimits = []; if (this.totals) this.render(this.totals); }
   }
 
   async readTokens() {
     const read = async (f) => { try { return JSON.parse(await fs.promises.readFile(path.join(this.claudeDir, f), 'utf-8')); } catch { return null; } };
-    return limits.findTokens({ settings: await read('settings.json'), credentials: await read('.credentials.json'), env: process.env });
+    const settings = await read('settings.json');
+    const env = process.env;
+    return {
+      tokens: limits.findTokens({ settings, credentials: await read('.credentials.json'), env }),
+      apiKeys: limits.findApiKeys({ settings, env }),
+      // a model the user works with: limits are per model class
+      model: settings?.env?.ANTHROPIC_MODEL || env.ANTHROPIC_MODEL || settings?.model,
+    };
   }
 
   /** Check every configured subscription token (in parallel). `force`: an explicit click. */
@@ -153,11 +165,13 @@ class UsageStatus {
     if (force && Date.now() - this.limitsAt < MIN_FORCED_GAP_MS) return;
     this.limitsBusy = true;
     try {
-      const all = await this.readTokens();
-      this.limitsSkipped = Math.max(0, all.length - MAX_TOKENS);
-      const tokens = all.slice(0, MAX_TOKENS);
-      this.limits = await Promise.all(tokens.map(async (t) => ({ name: t.name, active: !!t.active, ...(await limits.probeLimits(t.token)) })));
-      for (const r of this.limits) if (!r.ok) this.log.warn(`Plan limits for ${r.name}: ${r.error}`);
+      const { tokens: all, apiKeys: allKeys, model } = await this.readTokens();
+      this.limitsSkipped = Math.max(0, all.length - MAX_TOKENS) + Math.max(0, allKeys.length - MAX_TOKENS);
+      [this.limits, this.apiLimits] = await Promise.all([
+        Promise.all(all.slice(0, MAX_TOKENS).map(async (t) => ({ name: t.name, active: !!t.active, ...(await limits.probeLimits(t.token)) }))),
+        Promise.all(allKeys.slice(0, MAX_TOKENS).map(async (t) => ({ name: t.name, active: !!t.active, ...(await limits.probeApiKey(t.token, { model })) }))),
+      ]);
+      for (const r of [...this.limits, ...this.apiLimits]) if (!r.ok) this.log.warn(`Plan limits for ${r.name}: ${r.error}`);
     } catch (e) {
       this.log.warn(`Plan limits check failed: ${e.message}`);
     } finally {
@@ -167,8 +181,15 @@ class UsageStatus {
     if (this.totals) this.render(this.totals);
   }
 
-  /** The window that currently limits the in-use token (Anthropic's "representative claim"). */
+  /**
+   * What the status bar shows: the in-use API key's tightest allowance (Claude Code prefers an API
+   * key over a subscription), else the window that limits the in-use subscription token
+   * (Anthropic's "representative claim").
+   * @returns {{id: string, utilization: number, status?: string, api?: boolean} | null}
+   */
   bindingWindow() {
+    const k = this.apiLimits.find((x) => x.active && x.ok);
+    if (k) return { ...tightest(k.windows), api: true };
     const r = this.limits.find((x) => x.active && x.ok);
     if (!r) return null;
     return r.windows.find((w) => w.id === claimToWindow(r.representative)) || r.windows[0];
@@ -183,7 +204,7 @@ class UsageStatus {
     const showCost = this.cfg('usage.showCost') && t.cost > 0;
     const w = this.bindingWindow();
 
-    this.item.text = `$(pulse) ${fmt(tokens)}${showCost ? ` · ${money(t.cost)}` : ''}${w ? ` · ${w.id} ${pct(w.utilization)}` : ''}`;
+    this.item.text = `$(pulse) ${fmt(tokens)}${showCost ? ` · ${money(t.cost)}` : ''}${w ? ` · ${w.api ? l10n.t('API {0} left', pct(1 - w.utilization)) : `${w.id} ${pct(w.utilization)}`}` : ''}`;
     this.item.backgroundColor = w && (w.status === 'rejected' || w.utilization >= 0.98)
       ? new vscode.ThemeColor('statusBarItem.errorBackground')
       : w && (w.status === 'allowed_warning' || w.utilization >= 0.9) ? new vscode.ThemeColor('statusBarItem.warningBackground') : undefined;
@@ -237,10 +258,15 @@ class UsageStatus {
   renderLimits(md) {
     const heading = l10n.t('Plan limits');
     if (!this.limitsAt) { md.appendMarkdown(`**${heading}** $(sync~spin) ${l10n.t('checking…')}\n\n`); return; }
-    if (!this.limits.length) {
-      md.appendMarkdown(`**${heading}** — _${l10n.t('no Claude subscription token ({0}) in {1} or {2}.', '`sk-ant-oat…`', '`~/.claude/settings.json`', '`~/.claude/.credentials.json`')}_\n\n`);
+    if (!this.limits.length && !this.apiLimits.length) {
+      md.appendMarkdown(`**${heading}** — _${l10n.t('no Claude subscription token ({0}) or API key ({1}) in {2} or {3}.', '`sk-ant-oat…`', '`sk-ant-api…`', '`~/.claude/settings.json`', '`~/.claude/.credentials.json`')}_\n\n`);
       return;
     }
+    if (this.limits.length) this.renderPlanLimits(md, heading);
+    if (this.apiLimits.length) this.renderApiLimits(md);
+  }
+
+  renderPlanLimits(md, heading) {
     // Every token failed the same way (e.g. offline): one line, not one row per token.
     const errors = new Set(this.limits.map((r) => (r.ok ? null : r.error)));
     if (errors.size === 1 && !errors.has(null)) {
@@ -281,6 +307,42 @@ class UsageStatus {
       `|:--|${columns.map(() => ':--|').join('')}`,
       ...rows,
       ...(this.limitsSkipped ? [`| _${l10n.t('+{0} not checked', this.limitsSkipped)}_ |${' |'.repeat(columns.length)}`] : []),
+    ].join('\n') + '\n\n');
+  }
+
+  /**
+   * One row per Claude Platform key (the one in use first, marked ✓): what is left of the per-minute
+   * requests and tokens allowance, and when it is full again. Anthropic reports no prepaid balance for
+   * such a key, so a key without credit shows up as a failed check instead.
+   */
+  renderApiLimits(md) {
+    const heading = l10n.t('API key limits');
+    const columns = [
+      { head: l10n.t('Requests'), id: 'requests' },
+      { head: l10n.t('Input tokens'), id: 'input-tokens' },
+      { head: l10n.t('Output tokens'), id: 'output-tokens' },
+      { head: l10n.t('Tokens'), id: 'tokens' },
+    ].filter((c) => this.apiLimits.some((r) => r.ok && r.windows.some((w) => w.id === c.id)));
+    const left = (r) => (r.ok ? 1 - (tightest(r.windows)?.utilization ?? 0) : -1);
+    const ordered = [...this.apiLimits].sort((a, b) => Number(b.active) - Number(a.active) || left(b) - left(a));
+    const fmt = util.formatTokens;
+    const cellOf = (w) => (w
+      ? `${meter(1 - w.utilization, levelOf(w))} ${fmt(w.remaining)}/${fmt(w.limit)}<br>${w.resetAt ? limits.formatAt(w.resetAt) : '&nbsp;'}`
+      : '—<br>&nbsp;');
+    const rows = ordered.map((r) => {
+      const name = `${r.active ? '$(check) ' : ''}${clip(r.name.replace(/^ANTHROPIC_/, ''), 14)}`;
+      if (!r.ok) return `| ${name} | $(error) ${clip(String(r.error).split(/[:：]/)[0], 20)} |${' |'.repeat(Math.max(0, columns.length - 1))}`;
+      return `| ${name}<br>&nbsp; | ${columns.map((c) => cellOf(r.windows.find((w) => w.id === c.id))).join(' | ')} |`;
+    });
+    // Every key failed (offline, no credit): the columns would be empty, so one line says why.
+    if (!columns.length) {
+      md.appendMarkdown(`**${heading}**\n\n${ordered.map((r) => `${r.active ? '$(check) ' : ''}${clip(r.name.replace(/^ANTHROPIC_/, ''), 14)} $(error) ${cell(r.error)}`).join('<br>')}\n\n`);
+      return;
+    }
+    md.appendMarkdown([
+      `| ${heading} | ${columns.map((c) => c.head).join(' | ')} |`,
+      `|:--|${columns.map(() => ':--|').join('')}`,
+      ...rows,
     ].join('\n') + '\n\n');
   }
 
