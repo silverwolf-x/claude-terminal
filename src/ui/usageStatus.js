@@ -1,6 +1,6 @@
 // Status bar item: today's token usage (all sessions) with a cost estimate, the plan limits
 // (5-hour / weekly windows) of the Claude subscription tokens configured in ~/.claude, and this
-// month's dollars spent on the API (with an Admin key) against an optional monthly budget.
+// API credit: dollars spent (with an Admin key) against the credit set in usage.apiCredit.
 const vscode = require('vscode');
 const fs = require('fs');
 const path = require('path');
@@ -34,6 +34,8 @@ const levelOf = (w) => (w.status === 'rejected' || w.utilization >= 0.98 ? 'erro
   : w.status === 'allowed_warning' || w.utilization >= 0.9 ? 'warning' : 'ok');
 /** Share used, never by color alone: a warning or a reached limit gets its icon in front. */
 const pctCell = (w) => `${({ error: '$(error) ', warning: '$(warning) ', ok: '' })[levelOf(w)]}${pct(w.utilization)}`;
+/** Only the reason ("out of credit"), not the server's whole sentence: in a cell it wrapped word by word. */
+const reason = (e) => `$(error) ${clip(String(e).split(/[:：]/)[0], 20)}`;
 const FILL = { ok: 'charts-blue', warning: 'charts-yellow', error: 'charts-red' };
 const METER_CELLS = 6;
 /**
@@ -80,6 +82,8 @@ class UsageStatus {
     this.apiLimits = [];
     /** This month's API dollars from the Admin key (null: no Admin key configured). */
     this.apiSpend = null;
+    /** The credit start day the spend was counted from (usage.apiCredit `since`), to refetch on a change. */
+    this.spendSince = null;
     this.limitsAt = 0;
     this.limitsBusy = false;
     this.limitsTimer = null;
@@ -101,7 +105,8 @@ class UsageStatus {
     this.busy = true;
     this.dirty = false;
     this.refreshPrices();
-    if (!this.limitsAt) this.refreshLimits();
+    // The credit's start day changed in the settings: the spend must be counted from the new day.
+    if (!this.limitsAt || (this.apiSpend && this.apiCredit().since !== this.spendSince)) this.refreshLimits();
     try {
       const t = await this.tracker.compute(new Date(), this.cfg('usage.customPricing') || {}, this.priceTable());
       this.day = today;
@@ -172,10 +177,12 @@ class UsageStatus {
       this.limitsSkipped = Math.max(0, all.length - MAX_TOKENS) + Math.max(0, allKeys.length - MAX_TOKENS);
       const custom = this.cfg('usage.customPricing') || {};
       const priceOf = (m) => resolvePrice(m, custom, this.priceTable());
+      const { since } = this.apiCredit();
+      this.spendSince = since;
       [this.limits, this.apiLimits, this.apiSpend] = await Promise.all([
         Promise.all(all.slice(0, MAX_TOKENS).map(async (t) => ({ name: t.name, active: !!t.active, ...(await limits.probeLimits(t.token)) }))),
         Promise.all(allKeys.slice(0, MAX_TOKENS).map(async (t) => ({ name: t.name, active: !!t.active, ...(await limits.probeApiKey(t.token, { model })) }))),
-        adminKey ? apiSpend.fetchSpend(adminKey.token, { priceOf }) : null,
+        adminKey ? apiSpend.fetchSpend(adminKey.token, { priceOf, since }) : null,
       ]);
       for (const r of [...this.limits, ...this.apiLimits]) if (!r.ok) this.log.warn(`Plan limits for ${r.name}: ${r.error}`);
       if (this.apiSpend && !this.apiSpend.ok) this.log.warn(`API spend: ${this.apiSpend.error}`);
@@ -188,16 +195,23 @@ class UsageStatus {
     if (this.totals) this.render(this.totals);
   }
 
-  /** The monthly API budget in dollars (usage.apiMonthlyBudget), 0 when none is set. */
-  apiBudget() {
-    const b = Number(this.cfg('usage.apiMonthlyBudget'));
-    return Number.isFinite(b) && b > 0 ? b : 0;
+  /**
+   * The API credit (usage.apiCredit): `amount` dollars; a promotional credit counts from its grant
+   * day `since` (YYYY-MM-DD, UTC) and may end on `expires`; without `since` it is a plan's monthly
+   * credit, which starts over on the 1st.
+   * @returns {{amount: number, since: number | null, expires: number | null}}
+   */
+  apiCredit() {
+    const c = this.cfg('usage.apiCredit') || {};
+    const day = (s) => (/^\d{4}-\d{2}-\d{2}$/.test(String(s || '')) ? Date.parse(`${s}T00:00:00Z`) : null);
+    const amount = Number(c.amount);
+    return { amount: Number.isFinite(amount) && amount > 0 ? amount : 0, since: day(c.since), expires: day(c.expires) };
   }
 
   /**
    * What the status bar shows. With an API key in use (Claude Code prefers it over a subscription):
-   * this month's API spend, as a share of the budget when one is set, else in dollars. Otherwise the
-   * window that limits the in-use subscription token (Anthropic's "representative claim").
+   * the share of the API credit spent, or the dollars spent when no credit amount is set. Otherwise
+   * the window that limits the in-use subscription token (Anthropic's "representative claim").
    * @returns {{id: string, utilization: number, status?: string, text?: string} | null}
    */
   bindingWindow() {
@@ -206,8 +220,8 @@ class UsageStatus {
       if (!k.ok) return { id: 'API', utilization: 1, status: 'rejected', text: 'API $(error)' };
       const s = this.apiSpend;
       if (!s?.ok) return { id: 'API', utilization: 0, text: 'API' };
-      const budget = this.apiBudget();
-      return budget ? { id: 'API', utilization: s.month / budget } : { id: 'API', utilization: 0, text: `API ${money(s.month)}` };
+      const { amount } = this.apiCredit();
+      return amount ? { id: 'API', utilization: s.spent / amount } : { id: 'API', utilization: 0, text: `API ${money(s.spent)}` };
     }
     const r = this.limits.find((x) => x.active && x.ok);
     if (!r) return null;
@@ -271,8 +285,9 @@ class UsageStatus {
   }
 
   /**
-   * One row per subscription token (the one in use first, marked ✓), one column per limit window.
-   * A cell: meter and share used, then when the window resets (in N within a day, else the time).
+   * One table: a row per subscription token (the one in use first, marked ✓) under the limit windows,
+   * then the API credit under a header row of its own. Sharing the table keeps every meter in the
+   * same column: separate tables size their columns apart, and nothing lines up.
    */
   renderLimits(md) {
     const heading = l10n.t('Plan limits');
@@ -281,17 +296,33 @@ class UsageStatus {
       md.appendMarkdown(`**${heading}** — _${l10n.t('no Claude subscription token ({0}) or API key ({1}) in {2} or {3}.', '`sk-ant-oat…`', '`sk-ant-api…`', '`~/.claude/settings.json`', '`~/.claude/.credentials.json`')}_\n\n`);
       return;
     }
-    if (this.limits.length) this.renderPlanLimits(md, heading);
-    if (this.apiLimits.length || this.apiSpend) this.renderApiSpend(md);
+    const plan = this.limits.length ? this.planSection(heading) : null;
+    const api = this.apiLimits.length || this.apiSpend ? this.apiSection() : null;
+    if (plan?.line) md.appendMarkdown(plan.line);
+    const parts = [plan?.head && plan, api].filter(Boolean);
+    const width = Math.max(...parts.map((p) => p.head.length));
+    const line = (cells) => `| ${[...cells, ...Array(width - cells.length).fill('')].join(' | ')} |`;
+    const out = [];
+    for (const p of parts) {
+      // The first part heads the table; a later one gets a bold row in the same columns.
+      if (!out.length) out.push(line(p.head), `|${':--|'.repeat(width)}`);
+      else out.push(line(p.head.map((h) => (h ? `**${h}**` : ''))));
+      out.push(...p.rows.map(line));
+    }
+    md.appendMarkdown(out.join('\n') + '\n\n' + (api?.note ? `${api.note}\n\n` : ''));
   }
 
-  renderPlanLimits(md, heading) {
+  /**
+   * Subscription tokens: one column per limit window, a cell is the meter and share used, then when
+   * the window resets (in N within the hour, else the time).
+   * @returns {{line: string} | {head: string[], rows: string[][]}}
+   */
+  planSection(heading) {
     // Every token failed the same way (e.g. offline): one line, not one row per token.
     const errors = new Set(this.limits.map((r) => (r.ok ? null : r.error)));
     if (errors.size === 1 && !errors.has(null)) {
       const n = this.limits.length;
-      md.appendMarkdown(`**${heading}** $(error) ${cell([...errors][0])}${n > 1 ? ` _${l10n.t('(all {0} tokens)', n)}_` : ''}\n\n`);
-      return;
+      return { line: `**${heading}** $(error) ${cell([...errors][0])}${n > 1 ? ` _${l10n.t('(all {0} tokens)', n)}_` : ''}\n\n` };
     }
     const now = Date.now();
     // 5 hours, weekly and Fable's weekly, the one model with a weekly limit of its own. A column no
@@ -315,59 +346,60 @@ class UsageStatus {
     const rows = ordered.map((r) => {
       const name = `${r.active ? '$(check) ' : ''}${clip(r.name.replace(/^CLAUDE_CODE_OAUTH_/, ''), 14)}`;
       // Only the reason ("token invalid or expired"), not the server's whole sentence: it wrapped word by word.
-      if (!r.ok) return `| ${name} | $(error) ${clip(String(r.error).split(/[:：]/)[0], 20)} |${' |'.repeat(Math.max(0, columns.length - 1))}`;
+      if (!r.ok) return [name, reason(r.error)];
       const twoLines = !(compact && !r.active);
       // Table cells are centred vertically and a hover allows no styling: an empty second line puts
       // the name level with the meters instead of between the meters and the reset times.
-      return `| ${name}${twoLines ? '<br>&nbsp;' : ''} | ${columns.map((c) => (twoLines ? windowCell : lineCell)(c.pick(r.windows))).join(' | ')} |`;
+      return [`${name}${twoLines ? '<br>&nbsp;' : ''}`, ...columns.map((c) => (twoLines ? windowCell : lineCell)(c.pick(r.windows)))];
     });
-    md.appendMarkdown([
-      `| ${heading} | ${columns.map((c) => c.head).join(' | ')} |`,
-      `|:--|${columns.map(() => ':--|').join('')}`,
-      ...rows,
-      ...(this.limitsSkipped ? [`| _${l10n.t('+{0} not checked', this.limitsSkipped)}_ |${' |'.repeat(columns.length)}`] : []),
-    ].join('\n') + '\n\n');
+    if (this.limitsSkipped) rows.push([`_${l10n.t('+{0} not checked', this.limitsSkipped)}_`]);
+    return { head: [heading, ...columns.map((c) => c.head)], rows };
   }
 
   /**
-   * The API credit: this month's dollars spent by the organization (every key draws on its one
-   * balance) against usage.apiMonthlyBudget, with what is left and when the month resets; today's
-   * dollars; and each key that does not work. Anthropic reports no balance, and no spend at all
-   * without an Admin key, so without one the row says how to add it.
+   * The API credit, in the same shape as a plan window so the meters line up: spent (meter, share,
+   * dollars of the credit), left (with when the credit ends or starts over), today. The organization's
+   * spend covers every key, which all draw on one balance; a key that does not work gets a row with
+   * the reason. Anthropic reports no balance, and no spend at all without an Admin key.
+   * @returns {{head: string[], rows: string[][], note?: string}}
    */
-  renderApiSpend(md) {
+  apiSection() {
     const heading = l10n.t('API credit');
     const keys = [...this.apiLimits].sort((a, b) => Number(!!b.active) - Number(!!a.active) || Number(!!b.ok) - Number(!!a.ok));
     const keyName = (r) => `${r.active ? '$(check) ' : ''}${clip(r.name.replace(/^ANTHROPIC_/, ''), 14)}`;
-    // Only the reason ("out of credit"), not the server's whole sentence.
-    const reason = (e) => `$(error) ${clip(String(e).split(/[:：]/)[0], 24)}`;
-    const name = keys.length ? keyName(keys[0]) + (keys.length > 1 ? ` _+${keys.length - 1}_` : '') : '&nbsp;';
-    const broken = keys.filter((r) => !r.ok).map((r) => `${keyName(r)} ${reason(r.error)}`);
+    const working = keys.filter((r) => r.ok);
+    const name = working.length ? keyName(working[0]) + (working.length > 1 ? ` _+${working.length - 1}_` : '') : keys.length ? '&nbsp;' : 'Admin';
+    const broken = keys.filter((r) => !r.ok).map((r) => [keyName(r), reason(r.error)]);
     const s = this.apiSpend;
-    const row = (cells) => `| ${name}<br>&nbsp; | ${cells.join(' | ')} |`;
-    let table;
     if (!s) {
-      table = [`| ${heading} | |`, '|:--|:--|', row([`_${l10n.t('Add an Admin key ({0}) as {1} in {2} to see the dollars spent.', '`sk-ant-admin…`', '`ANTHROPIC_ADMIN_KEY`', '`~/.claude/settings.json` `env`')}_<br>&nbsp;`])];
-    } else if (!s.ok) {
-      table = [`| ${heading} | |`, '|:--|:--|', row([`${reason(s.error)}<br>&nbsp;`])];
-    } else {
-      // Finished days are Anthropic's own dollars; today (and a day its cost report has not caught up
-      // with) is the token usage at list prices, hence the ≈.
-      const approx = (usd, est) => `${est ? '≈' : ''}${money(usd)}`;
-      const budget = this.apiBudget();
-      const resets = l10n.t('resets {0}', new Date(s.resetsAt).toLocaleDateString(l10n.locale(), { month: 'numeric', day: 'numeric' }));
-      const unpriced = s.unpricedTokens ? ` · ${l10n.t('{0} tokens unpriced', util.formatTokens(s.unpricedTokens))}` : '';
-      const w = { utilization: budget ? s.month / budget : 0 };
-      const month = budget
-        ? `${meter(w.utilization, levelOf(w))} ${pctCell(w)} ${approx(s.month, s.estimated)} / ${money(budget)}<br>${l10n.t('{0} left', money(Math.max(0, budget - s.month)))} · ${resets}${unpriced}`
-        : `${approx(s.month, s.estimated)}<br>${resets}${unpriced}`;
-      table = [
-        `| ${heading} | ${l10n.t('This month')} | ${l10n.t('Today')} |`,
-        '|:--|:--|:--|',
-        row([month, `${approx(s.today, s.today > 0)}<br>&nbsp;`]),
-      ];
+      return {
+        head: [heading], rows: [...(working.length ? [[name, '—']] : []), ...broken],
+        note: `_${l10n.t('Add an Admin key ({0}) as {1} in {2} to see the dollars spent.', '`sk-ant-admin…`', '`ANTHROPIC_ADMIN_KEY`', '`~/.claude/settings.json` `env`')}_`,
+      };
     }
-    md.appendMarkdown(table.join('\n') + '\n\n' + (broken.length ? broken.join('<br>') + '\n\n' : ''));
+    if (!s.ok) return { head: [heading], rows: [[name, reason(s.error)], ...broken] };
+    // Finished days are Anthropic's own dollars; today (and a day its cost report has not caught up
+    // with) is the token usage at list prices, hence the ≈.
+    const approx = (usd, est) => `${est ? '≈' : ''}${money(usd)}`;
+    const date = (t) => new Date(t).toLocaleDateString(l10n.locale(), { month: 'numeric', day: 'numeric', timeZone: 'UTC' });
+    const { amount, expires } = this.apiCredit();
+    // A promotional credit ends (or just counts from its grant day); a monthly one starts over.
+    const when = s.resetsAt ? l10n.t('resets {0}', date(s.resetsAt)) : expires ? l10n.t('expires {0}', date(expires)) : l10n.t('since {0}', date(s.start));
+    const unpriced = s.unpricedTokens ? `<br>_${l10n.t('{0} tokens unpriced', util.formatTokens(s.unpricedTokens))}_` : '';
+    const today = `${approx(s.today, s.today > 0)}<br>&nbsp;`;
+    if (!amount) {
+      return { head: [heading, l10n.t('Spent'), l10n.t('Today')], rows: [[`${name}<br>&nbsp;`, `${approx(s.spent, s.estimated)}<br>${when}${unpriced}`, today], ...broken] };
+    }
+    const w = { utilization: s.spent / amount };
+    return {
+      head: [heading, l10n.t('Spent'), l10n.t('Left'), l10n.t('Today')],
+      rows: [[
+        `${name}<br>&nbsp;`,
+        `${meter(w.utilization, levelOf(w))} ${pctCell(w)}<br>${approx(s.spent, s.estimated)} / ${money(amount)}${unpriced}`,
+        `${money(Math.max(0, amount - s.spent))}<br>${when}`,
+        today,
+      ], ...broken],
+    };
   }
 
   /**

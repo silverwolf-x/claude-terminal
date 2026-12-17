@@ -136,7 +136,9 @@
 	"Add an Admin key ({0}) as {1} in {2} to see the dollars spent.": "在 {2} 里把 Admin key（{0}）填为 {1}，即可看到花了多少美元。",
 	"resets {0}": "{0} 重置",
 	"{0} tokens unpriced": "{0} token 无标价",
-	"{0} left": "剩 {0}",
-	"This month": "本月",
-	"Today": "今日"
+	"Today": "今日",
+	"expires {0}": "{0} 到期",
+	"since {0}": "{0} 起",
+	"Spent": "已用",
+	"Left": "剩余"
 }

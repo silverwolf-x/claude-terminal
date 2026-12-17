@@ -1,5 +1,9 @@
 # Changelog
 
+## 12.0.20
+- **Promotional (gift) credit.** `claudeTerminal.usage.apiMonthlyBudget` is replaced by `claudeTerminal.usage.apiCredit`: `{"amount": 5, "since": "2026-12-17"}` counts the spend from the day a gift credit was granted, across months, and never shows a reset; add `"expires"` to show its end date. Without `since` it is a plan's monthly credit, counted from the 1st, as before.
+- **The API credit lines up with the plan limits.** It is now a section of the plan-limits table, under a bold header row (*Spent · Left · Today*), so its meter sits in the same column as the 5-hour meters instead of in a table of its own with different column widths. A key that does not work gets a row of its own with the reason.
+
 ## 12.0.19
 - **API credit in dollars.** The per-minute request and token counts are gone from the usage tooltip. With an Admin key (`sk-ant-admin…`, as `ANTHROPIC_ADMIN_KEY` in `~/.claude/settings.json` `env`) it shows what your Claude Console organization spent on the API this month and today. Finished days are Anthropic's own figures; today is the token usage at API list prices (`≈`). Set `claudeTerminal.usage.apiMonthlyBudget` (for example `100` for the API credit included with Max) to see the same meter as the plan limits, the share spent, what is left and when it resets. Anthropic has no balance endpoint, and a normal API key may not read billing data at all; an Admin key cannot call models, so it cannot spend credit. A key that no longer works is still listed with the reason, such as *out of credit*.
 - The status bar shows `API 13%` of the budget, or `API $12.50` without one, while `ANTHROPIC_API_KEY` is in use.

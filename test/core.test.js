@@ -981,7 +981,7 @@ test('API spend: Anthropic dollars for finished days, list prices for today and 
   };
   const s = await apiSpend.fetchSpend(ADMIN_KEY, { priceOf, now: () => now, fetchImpl });
   assert.strictEqual(s.ok, true);
-  close(s.month, 10 + 2.5 + 5 + 1);
+  close(s.spent, 10 + 2.5 + 5 + 1);
   close(s.today, 1);
   assert.strictEqual(s.estimated, true);
   assert.strictEqual(s.resetsAt, Date.parse('2027-01-01T00:00:00Z'));
@@ -993,7 +993,14 @@ test('API spend: Anthropic dollars for finished days, list prices for today and 
     assert.ok(!url.includes('/cost_report'), 'nothing is billed yet on the 1st');
     return reply({ data: [], has_more: false });
   } });
-  assert.deepStrictEqual([first.ok, first.month, first.estimated], [true, 0, false]);
+  assert.deepStrictEqual([first.ok, first.spent, first.estimated], [true, 0, false]);
+
+  // A promotional credit counts from its grant day, across months, and never starts over.
+  const asked = [];
+  const gift = await apiSpend.fetchSpend(ADMIN_KEY, { priceOf, since: Date.parse('2026-11-20T00:00:00Z'), now: () => now, fetchImpl: async (url) => { asked.push(new URL(url).searchParams.get('starting_at')); return reply({ data: [bucket('2026-11-25T00:00:00Z', [{ amount: '300', currency: 'USD' }])], has_more: false }); } });
+  assert.deepStrictEqual([gift.ok, gift.resetsAt, gift.start], [true, null, Date.parse('2026-11-20T00:00:00Z')]);
+  assert.ok(asked.includes('2026-11-20T00:00:00Z'));
+  assert.ok(gift.spent >= 3, 'November is counted');
 
   const denied = await apiSpend.fetchSpend(ADMIN_KEY, { priceOf, fetchImpl: async () => ({ status: 401, text: async () => '{"error":{"message":"invalid x-api-key ' + ADMIN_KEY + '"}}' }) });
   assert.strictEqual(denied.ok, false);

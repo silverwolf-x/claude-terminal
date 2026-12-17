@@ -1,4 +1,5 @@
-// The API credit row of the usage tooltip and the status bar text, against a minimal vscode mock.
+// The plan-limits table of the usage tooltip, with the API credit as rows of the same table, and the
+// status bar text, against a minimal vscode mock.
 const test = require('node:test');
 const assert = require('node:assert');
 const Module = require('module');
@@ -18,54 +19,82 @@ Module._load = function (req, ...rest) {
 const { UsageStatus } = require('../src/ui/usageStatus');
 Module._load = load;
 
-const RESETS = Date.UTC(2027, 0, 1);
-/** A UsageStatus with only what the API row reads: the settings, the key checks and the spend. */
-function status({ budget = 0, keys = [{ name: 'ANTHROPIC_API_KEY', active: true, ok: true }], spend }) {
+const DAY = 864e5;
+const plan = { name: 'CLAUDE_CODE_OAUTH_TOKEN', active: true, ok: true, windows: [
+  { id: '5h', utilization: 0.5, resetAt: Date.now() + 2 * 3600e3 },
+  { id: '7d', utilization: 0.72, resetAt: Date.now() + 3 * DAY },
+] };
+/** A UsageStatus with only what the limits table reads: the settings, the checks and the spend. */
+function status({ credit = {}, keys = [{ name: 'ANTHROPIC_API_KEY', active: true, ok: true }], spend, limits = [plan] }) {
   const s = Object.create(UsageStatus.prototype);
-  s.cfg = (k) => ({ 'usage.apiMonthlyBudget': budget })[k];
-  s.limits = [];
-  s.apiLimits = keys;
-  s.apiSpend = spend;
+  s.cfg = (k) => ({ 'usage.apiCredit': credit })[k];
+  Object.assign(s, { limits, apiLimits: keys, apiSpend: spend, limitsAt: 1, limitsSkipped: 0 });
   return s;
 }
-const tooltip = (s) => { const md = { value: '', appendMarkdown(x) { this.value += x; } }; s.renderApiSpend(md); return md.value; };
-const spend = (o = {}) => ({ ok: true, month: 12.5, today: 1.25, estimated: true, unpricedTokens: 0, resetsAt: RESETS, checkedAt: 0, ...o });
+const tooltip = (s) => { const md = { value: '', appendMarkdown(x) { this.value += x; } }; s.renderLimits(md); return md.value; };
+const spend = (o = {}) => ({ ok: true, spent: 1.64, today: 1.25, estimated: true, unpricedTokens: 0, start: Date.UTC(2026, 11, 17), resetsAt: null, checkedAt: 0, ...o });
+/** The table's rows as cells, markup kept. */
+const rows = (md) => md.split('\n').filter((l) => l.startsWith('|') && !l.startsWith('|:--')).map((l) => l.slice(2, -2).split(' | '));
 
-test('with a budget: meter, share and dollars of the month, what is left; the status bar shows the share', () => {
-  const s = status({ budget: 100, spend: spend() });
-  const md = tooltip(s);
-  assert.match(md, /\| API credit \| This month \| Today \|/);
-  assert.match(md, / 13% ≈\$12\.50 \/ \$100\.00<br>\$87\.50 left · resets /);
-  assert.match(md, /≈\$1\.25/);
-  assert.match(md, /\$\(check\) API\\_KEY/, 'the key in use, its name escaped for the table');
-  const w = s.bindingWindow();
-  assert.deepStrictEqual([w.id, w.utilization, w.text], ['API', 0.125, undefined]);
+test('the API credit is part of the plan table: its meter sits in the same column as the plan meters', () => {
+  const md = tooltip(status({ credit: { amount: 5, since: '2026-12-17' }, spend: spend() }));
+  const r = rows(md);
+  assert.strictEqual(md.split('\n').filter((l) => l.startsWith('|:--')).length, 1, 'one table, one header separator');
+  assert.ok(r.every((cells) => cells.length === r[0].length), 'every row has the same number of cells');
+  assert.deepStrictEqual(r[2], ['**API credit**', '**Spent**', '**Left**', '**Today**'], 'a header row of its own');
+  const [name, spent, left, today] = r[3];
+  assert.match(name, /\$\(check\) API\\_KEY<br>&nbsp;/);
+  assert.match(r[1][1], /█.* 50%<br>/, 'a plan cell: meter and share, then the reset');
+  assert.match(spent, /█.* 33%<br>≈\$1\.64 \/ \$5\.00$/, 'the same shape in the same column');
+  assert.match(left, /^\$3\.36<br>/);
+  assert.match(today, /^≈\$1\.25<br>/);
 });
 
-test('over budget: the share is capped at 100% and flagged; nothing is left', () => {
-  const md = tooltip(status({ budget: 10, spend: spend({ month: 14, estimated: false }) }));
-  assert.match(md, /\$\(error\) 100% \$14\.00 \/ \$10\.00<br>\$0\.00 left/);
+test('a promotional credit never resets: it shows its expiry, or the day it was granted', () => {
+  const left = (credit) => rows(tooltip(status({ credit, spend: spend() })))[3][2];
+  assert.match(left({ amount: 5, since: '2026-12-17', expires: '2027-12-17' }), /<br>expires 12\/17$/);
+  assert.match(left({ amount: 5, since: '2026-12-17' }), /<br>since 12\/17$/);
+  assert.doesNotMatch(left({ amount: 5, since: '2026-12-17' }), /resets/);
+  // A plan's monthly credit starts over on the 1st.
+  const monthly = rows(tooltip(status({ credit: { amount: 100 }, spend: spend({ resetsAt: Date.UTC(2027, 0, 1), start: Date.UTC(2026, 11, 1) }) })))[3][2];
+  assert.match(monthly, /<br>resets 1\/1$/);
 });
 
-test('without a budget: just the dollars, in the status bar too', () => {
-  const s = status({ spend: spend({ estimated: false, today: 0 }) });
-  const md = tooltip(s);
-  assert.match(md, /\| \$12\.50<br>resets [^|]+\| \$0\.00<br>/);
-  assert.doesNotMatch(md, /█/, 'no meter without a budget');
-  assert.strictEqual(s.bindingWindow().text, 'API $12.50');
+test('the status bar shows the share of the credit, or the dollars without an amount', () => {
+  const s = status({ credit: { amount: 5, since: '2026-12-17' }, spend: spend() });
+  assert.deepStrictEqual([s.bindingWindow().id, s.bindingWindow().utilization], ['API', 1.64 / 5]);
+  assert.strictEqual(status({ spend: spend() }).bindingWindow().text, 'API $1.64');
 });
 
-test('no Admin key: the row says how to add one; a broken key is named with its reason', () => {
-  const s = status({ keys: [{ name: 'ANTHROPIC_API_KEY', active: true, ok: false, error: 'out of credit' }, { name: 'SPARE', ok: true }], spend: null });
-  const md = tooltip(s);
+test('over the credit: the share is capped at 100% and flagged; nothing is left', () => {
+  const [, spent, left] = rows(tooltip(status({ credit: { amount: 1 }, spend: spend({ spent: 1.4, estimated: false }) })))[3];
+  assert.match(spent, /\$\(error\) 100%<br>\$1\.40 \/ \$1\.00/);
+  assert.match(left, /^\$0\.00<br>/);
+});
+
+test('without an amount: just the dollars spent, no meter', () => {
+  const [, spent] = rows(tooltip(status({ spend: spend({ estimated: false }) })))[3];
+  assert.match(spent, /^\$1\.64<br>/);
+  assert.doesNotMatch(spent, /█/);
+});
+
+test('only API, no subscription token: the credit heads the table itself', () => {
+  const r = rows(tooltip(status({ limits: [], credit: { amount: 5 }, spend: spend() })));
+  assert.deepStrictEqual(r[0], ['API credit', 'Spent', 'Left', 'Today']);
+});
+
+test('no Admin key: a note says how to add one; a broken key gets a row with its reason', () => {
+  const md = tooltip(status({ keys: [{ name: 'ANTHROPIC_API_KEY', active: true, ok: false, error: 'out of credit' }, { name: 'SPARE', ok: true }], spend: null }));
   assert.match(md, /ANTHROPIC_ADMIN_KEY/);
-  assert.match(md, /\| \$\(check\) API\\_KEY _\+1_<br>/, 'the key in use first, even when it is the broken one');
-  assert.match(md, /\n\$\(check\) API\\_KEY \$\(error\) out of credit/);
+  const r = rows(md);
+  assert.ok(r.some((c) => c[0] === 'SPARE' && c[1] === '—'));
+  assert.ok(r.some((c) => /\$\(check\) API\\_KEY/.test(c[0]) && c[1] === '$(error) out of credit'));
+  const s = status({ keys: [{ name: 'ANTHROPIC_API_KEY', active: true, ok: false, error: 'out of credit' }], spend: null });
   assert.deepStrictEqual([s.bindingWindow().text, s.bindingWindow().status], ['API $(error)', 'rejected']);
 });
 
 test('the spend check failed: its reason, never a stale amount', () => {
   const md = tooltip(status({ spend: { ok: false, error: 'Admin key invalid: invalid x-api-key', checkedAt: 0 } }));
-  assert.match(md, /\$\(error\) Admin key invalid<br>/);
+  assert.match(md, /\| \$\(error\) Admin key invalid \|/);
   assert.doesNotMatch(md, /\$\d/);
 });

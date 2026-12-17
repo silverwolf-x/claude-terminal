@@ -1,4 +1,5 @@
-// What a Claude Console organization spent on the API this month, in dollars. Anthropic has no
+// What a Claude Console organization spent on the API, in dollars: since a promotional credit was
+// granted, or in the current month for a plan's monthly credit. Anthropic has no
 // balance endpoint, and a normal key (sk-ant-api…) may not read any billing data, so this takes an
 // Admin key (sk-ant-admin…, which cannot call models and so cannot spend credit):
 //   - cost_report: the official dollars of each finished UTC day (amounts in cents);
@@ -12,8 +13,8 @@ const BASE = 'https://api.anthropic.com/v1/organizations';
 const ADMIN_PREFIX = 'sk-ant-admin';
 const ADMIN_ENV = 'ANTHROPIC_ADMIN_KEY';
 const DAY = 24 * 3600 * 1000;
-/** Each report is paged; a month never needs more than this many pages. */
-const MAX_PAGES = 8;
+/** Each report is paged (31 days a page): enough for a credit granted two years ago. */
+const MAX_PAGES = 24;
 /** Server-side web search is billed per request: $10 per 1,000. */
 const WEB_SEARCH_USD = 0.01;
 
@@ -109,16 +110,18 @@ async function readReport(path, params, key, { fetchImpl, timeoutMs }) {
 }
 
 /**
- * This month's spend of the Admin key's organization (UTC calendar month, as Anthropic bills).
+ * What the Admin key's organization spent since `since` (a promotional credit's grant day), else in
+ * the current UTC calendar month (a plan's monthly credit, which resets on the 1st).
  * @param {string} key sk-ant-admin…
- * @param {{priceOf: (model: string) => any, now?: () => number, fetchImpl?: typeof fetch, timeoutMs?: number}} opts
- * @returns {Promise<{ok: true, month: number, today: number, estimated: boolean, unpricedTokens: number,
- *   resetsAt: number, checkedAt: number} | {ok: false, error: string, checkedAt: number}>}
+ * @param {{priceOf: (model: string) => any, since?: number | null, now?: () => number, fetchImpl?: typeof fetch, timeoutMs?: number}} opts
+ * @returns {Promise<{ok: true, spent: number, today: number, estimated: boolean, unpricedTokens: number,
+ *   start: number, resetsAt: number | null, checkedAt: number} | {ok: false, error: string, checkedAt: number}>}
+ *   resetsAt: when a monthly window starts over; null for spend counted from a fixed day
  */
-async function fetchSpend(key, { priceOf, now = Date.now, fetchImpl = globalThis.fetch, timeoutMs = 20000 } = {}) {
+async function fetchSpend(key, { priceOf, since = null, now = Date.now, fetchImpl = globalThis.fetch, timeoutMs = 20000 } = {}) {
   const t = now();
-  const start = monthStart(t);
   const today = utcDay(t);
+  const start = Number.isFinite(since) ? Math.min(utcDay(since), today) : monthStart(t);
   const io = { fetchImpl, timeoutMs };
   try {
     const finished = today > start;
@@ -130,23 +133,23 @@ async function fetchSpend(key, { priceOf, now = Date.now, fetchImpl = globalThis
     const official = costByDay(cost);
     const past = usageCostByDay(daily, priceOf);
     const now_ = usageCostByDay(hourly, priceOf);
-    let month = 0;
+    let spent = 0;
     let estimated = false;
     // Unpriced tokens matter only where the estimate is used: Anthropic's own figure covers the rest.
     let unpricedTokens = now_.unpricedByDay.get(today) || 0;
     for (let d = start; d < today; d += DAY) {
-      if (official.has(d)) month += official.get(d);
+      if (official.has(d)) spent += official.get(d);
       else {
-        if (past.byDay.get(d)) { month += past.byDay.get(d); estimated = true; }
+        if (past.byDay.get(d)) { spent += past.byDay.get(d); estimated = true; }
         unpricedTokens += past.unpricedByDay.get(d) || 0;
       }
     }
     const todayUsd = now_.byDay.get(today) || 0;
     if (todayUsd) estimated = true;
-    month += todayUsd;
+    spent += todayUsd;
     return {
-      ok: true, month, today: todayUsd, estimated,
-      unpricedTokens, resetsAt: nextMonthStart(t), checkedAt: t,
+      ok: true, spent, today: todayUsd, estimated, unpricedTokens, start,
+      resetsAt: Number.isFinite(since) ? null : nextMonthStart(t), checkedAt: t,
     };
   } catch (e) {
     return { ok: false, error: String(e.message || e).replace(/sk-ant-[\w-]+/g, '…'), checkedAt: t };
