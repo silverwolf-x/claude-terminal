@@ -140,5 +140,7 @@
 	"expires {0}": "{0} 到期",
 	"since {0}": "{0} 起",
 	"Spent": "已用",
-	"Left": "剩余"
+	"Left": "剩余",
+	"renews on the {0}th": "每月 {0} 日刷新",
+	"renews the {0}–{1}th": "每月 {0}–{1} 日刷新"
 }

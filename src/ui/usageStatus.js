@@ -83,7 +83,7 @@ class UsageStatus {
     /** This month's API dollars from the Admin key (null: no Admin key configured). */
     this.apiSpend = null;
     /** The credit start day the spend was counted from (usage.apiCredit `since`), to refetch on a change. */
-    this.spendSince = null;
+    this.spendSince = '';
     this.limitsAt = 0;
     this.limitsBusy = false;
     this.limitsTimer = null;
@@ -106,7 +106,7 @@ class UsageStatus {
     this.dirty = false;
     this.refreshPrices();
     // The credit's start day changed in the settings: the spend must be counted from the new day.
-    if (!this.limitsAt || (this.apiSpend && this.apiCredit().since !== this.spendSince)) this.refreshLimits();
+    if (!this.limitsAt || (this.apiSpend && `${this.apiCredit().since}|${this.apiCredit().resetsAt}` !== this.spendSince)) this.refreshLimits();
     try {
       const t = await this.tracker.compute(new Date(), this.cfg('usage.customPricing') || {}, this.priceTable());
       this.day = today;
@@ -177,12 +177,12 @@ class UsageStatus {
       this.limitsSkipped = Math.max(0, all.length - MAX_TOKENS) + Math.max(0, allKeys.length - MAX_TOKENS);
       const custom = this.cfg('usage.customPricing') || {};
       const priceOf = (m) => resolvePrice(m, custom, this.priceTable());
-      const { since } = this.apiCredit();
-      this.spendSince = since;
+      const { since, resetsAt } = this.apiCredit();
+      this.spendSince = `${since}|${resetsAt}`;
       [this.limits, this.apiLimits, this.apiSpend] = await Promise.all([
         Promise.all(all.slice(0, MAX_TOKENS).map(async (t) => ({ name: t.name, active: !!t.active, ...(await limits.probeLimits(t.token)) }))),
         Promise.all(allKeys.slice(0, MAX_TOKENS).map(async (t) => ({ name: t.name, active: !!t.active, ...(await limits.probeApiKey(t.token, { model })) }))),
-        adminKey ? apiSpend.fetchSpend(adminKey.token, { priceOf, since }) : null,
+        adminKey ? apiSpend.fetchSpend(adminKey.token, { priceOf, since, resetsAt }) : null,
       ]);
       for (const r of [...this.limits, ...this.apiLimits]) if (!r.ok) this.log.warn(`Plan limits for ${r.name}: ${r.error}`);
       if (this.apiSpend && !this.apiSpend.ok) this.log.warn(`API spend: ${this.apiSpend.error}`);
@@ -196,16 +196,32 @@ class UsageStatus {
   }
 
   /**
-   * The API credit (usage.apiCredit): `amount` dollars; a promotional credit counts from its grant
-   * day `since` (YYYY-MM-DD, UTC) and may end on `expires`; without `since` it is a plan's monthly
-   * credit, which starts over on the 1st.
-   * @returns {{amount: number, since: number | null, expires: number | null}}
+   * The API credit (usage.apiCredit): `amount` dollars, counted since one UTC day.
+   * - `refresh`: day (or first–last day) of every month when the credit is renewed: the window is the
+   *   latest such day, and it starts over on the next one (Anthropic renews within that range, so the
+   *   window can begin a little before the credit really lands).
+   * - `since`: a fixed grant day (YYYY-MM-DD), never renewed; `expires` is its end date if it has one.
+   * - neither: a plan's monthly credit, from the 1st.
+   * @returns {{amount: number, since: number | null, expires: number | null, resetsAt: number | null, refresh: [number, number] | null}}
    */
-  apiCredit() {
+  apiCredit(now = Date.now()) {
     const c = this.cfg('usage.apiCredit') || {};
     const day = (s) => (/^\d{4}-\d{2}-\d{2}$/.test(String(s || '')) ? Date.parse(`${s}T00:00:00Z`) : null);
     const amount = Number(c.amount);
-    return { amount: Number.isFinite(amount) && amount > 0 ? amount : 0, since: day(c.since), expires: day(c.expires) };
+    const m = /^(\d{1,2})(?:\s*-\s*(\d{1,2}))?$/.exec(String(c.refresh ?? '').trim());
+    const from = m ? Math.min(28, Math.max(1, Number(m[1]))) : 0;
+    const to = m ? Math.min(28, Math.max(from, Number(m[2] || m[1]))) : 0;
+    const expires = day(c.expires);
+    let since = day(c.since);
+    let resetsAt = null;
+    if (!since && from) {
+      const d = new Date(now);
+      const on = (monthOffset) => Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + monthOffset, from);
+      since = on(0);
+      resetsAt = on(1);
+      if (since > now) { since = on(-1); resetsAt = on(0); }
+    }
+    return { amount: Number.isFinite(amount) && amount > 0 ? amount : 0, since, expires, resetsAt, refresh: from ? [from, to] : null };
   }
 
   /**
@@ -382,9 +398,11 @@ class UsageStatus {
     // with) is the token usage at list prices, hence the ≈.
     const approx = (usd, est) => `${est ? '≈' : ''}${money(usd)}`;
     const date = (t) => new Date(t).toLocaleDateString(l10n.locale(), { month: 'numeric', day: 'numeric', timeZone: 'UTC' });
-    const { amount, expires } = this.apiCredit();
-    // A promotional credit ends (or just counts from its grant day); a monthly one starts over.
-    const when = s.resetsAt ? l10n.t('resets {0}', date(s.resetsAt)) : expires ? l10n.t('expires {0}', date(expires)) : l10n.t('since {0}', date(s.start));
+    const { amount, expires, refresh } = this.apiCredit();
+    // A renewed credit says when it is renewed (within the range Anthropic gives); a fixed one ends, or
+    // just counts from its grant day; a plan's monthly credit starts over on the 1st.
+    const when = refresh ? (refresh[0] === refresh[1] ? l10n.t('renews on the {0}th', refresh[0]) : l10n.t('renews the {0}–{1}th', refresh[0], refresh[1]))
+      : s.resetsAt ? l10n.t('resets {0}', date(s.resetsAt)) : expires ? l10n.t('expires {0}', date(expires)) : l10n.t('since {0}', date(s.start));
     const unpriced = s.unpricedTokens ? `<br>_${l10n.t('{0} tokens unpriced', util.formatTokens(s.unpricedTokens))}_` : '';
     const today = `${approx(s.today, s.today > 0)}<br>&nbsp;`;
     if (!amount) {

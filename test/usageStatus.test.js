@@ -60,6 +60,19 @@ test('a promotional credit never resets: it shows its expiry, or the day it was 
   assert.match(monthly, /<br>resets 1\/1$/);
 });
 
+test('a monthly renewed credit counts from the latest renewal day and labels its range', () => {
+  const s = status({ credit: { amount: 100, refresh: '12-20' } });
+  // Before the 12th: the window is last month's; on the 12th it moves to this month's.
+  assert.strictEqual(s.apiCredit(Date.UTC(2026, 11, 5)).since, Date.UTC(2026, 10, 12));
+  assert.strictEqual(s.apiCredit(Date.UTC(2026, 11, 5)).resetsAt, Date.UTC(2026, 11, 12));
+  const dec17 = s.apiCredit(Date.UTC(2026, 11, 17, 12));
+  assert.deepStrictEqual([dec17.since, dec17.resetsAt, dec17.refresh], [Date.UTC(2026, 11, 12), Date.UTC(2027, 0, 12), [12, 20]]);
+  const left = rows(tooltip(status({ credit: { amount: 100, refresh: '12-20' }, spend: spend({ resetsAt: dec17.resetsAt, start: dec17.since }) })))[3][2];
+  assert.match(left, /<br>renews the 12–20th$/);
+  const single = rows(tooltip(status({ credit: { amount: 100, refresh: '5' }, spend: spend() })))[3][2];
+  assert.match(single, /<br>renews on the 5th$/);
+});
+
 test('the status bar shows the share of the credit, or the dollars without an amount', () => {
   const s = status({ credit: { amount: 5, since: '2026-12-17' }, spend: spend() });
   assert.deepStrictEqual([s.bindingWindow().id, s.bindingWindow().utilization], ['API', 1.64 / 5]);

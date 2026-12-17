@@ -1,5 +1,8 @@
 # Changelog
 
+## 12.0.21
+- **A monthly renewed gift credit, by default:** `claudeTerminal.usage.apiCredit` now defaults to `{"amount": 100, "refresh": "12-20"}`: $100 renewed each month between the 12th and the 20th, counted from the latest 12th, with "renews the 12–20th" in the tooltip. A single day works too (`"refresh": "5"`); `since` and `expires` still describe a one-off credit, and neither still means a plan's monthly credit from the 1st.
+
 ## 12.0.20
 - **Promotional (gift) credit.** `claudeTerminal.usage.apiMonthlyBudget` is replaced by `claudeTerminal.usage.apiCredit`: `{"amount": 5, "since": "2026-12-17"}` counts the spend from the day a gift credit was granted, across months, and never shows a reset; add `"expires"` to show its end date. Without `since` it is a plan's monthly credit, counted from the 1st, as before.
 - **The API credit lines up with the plan limits.** It is now a section of the plan-limits table, under a bold header row (*Spent · Left · Today*), so its meter sits in the same column as the 5-hour meters instead of in a table of its own with different column widths. A key that does not work gets a row of its own with the reason.

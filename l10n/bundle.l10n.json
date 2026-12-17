@@ -168,6 +168,8 @@
 	"+{0} not checked": "+{0} not checked",
 	"API credit": "API credit",
 	"Add an Admin key ({0}) as {1} in {2} to see the dollars spent.": "Add an Admin key ({0}) as {1} in {2} to see the dollars spent.",
+	"renews on the {0}th": "renews on the {0}th",
+	"renews the {0}–{1}th": "renews the {0}–{1}th",
 	"resets {0}": "resets {0}",
 	"expires {0}": "expires {0}",
 	"since {0}": "since {0}",

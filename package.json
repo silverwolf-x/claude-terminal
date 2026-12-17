@@ -3,7 +3,7 @@
 	"displayName": "Claude Terminal",
 	"publisher": "cjnoname",
 	"description": "%extension.description%",
-	"version": "12.0.20",
+	"version": "12.0.21",
 	"icon": "icon.png",
 	"license": "MIT",
 	"repository": {
@@ -660,9 +660,10 @@
 					},
 					"claudeTerminal.usage.apiCredit": {
 						"type": "object",
-						"default": {},
+						"default": { "amount": 100, "refresh": "12-20" },
 						"properties": {
 							"amount": { "type": "number", "minimum": 0 },
+							"refresh": { "type": "string", "pattern": "^\\d{1,2}(\\s*-\\s*\\d{1,2})?$" },
 							"since": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
 							"expires": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$" }
 						},

@@ -110,15 +110,15 @@ async function readReport(path, params, key, { fetchImpl, timeoutMs }) {
 }
 
 /**
- * What the Admin key's organization spent since `since` (a promotional credit's grant day), else in
- * the current UTC calendar month (a plan's monthly credit, which resets on the 1st).
+ * What the Admin key's organization spent since `since` (a monthly credit's refresh day, or a fixed
+ * grant day), else in the current UTC calendar month.
  * @param {string} key sk-ant-admin…
- * @param {{priceOf: (model: string) => any, since?: number | null, now?: () => number, fetchImpl?: typeof fetch, timeoutMs?: number}} opts
+ * @param {{priceOf: (model: string) => any, since?: number | null, resetsAt?: number | null, now?: () => number, fetchImpl?: typeof fetch, timeoutMs?: number}} opts
  * @returns {Promise<{ok: true, spent: number, today: number, estimated: boolean, unpricedTokens: number,
  *   start: number, resetsAt: number | null, checkedAt: number} | {ok: false, error: string, checkedAt: number}>}
- *   resetsAt: when a monthly window starts over; null for spend counted from a fixed day
+ *   resetsAt: when the window starts over; null for spend counted from a fixed day
  */
-async function fetchSpend(key, { priceOf, since = null, now = Date.now, fetchImpl = globalThis.fetch, timeoutMs = 20000 } = {}) {
+async function fetchSpend(key, { priceOf, since = null, resetsAt = null, now = Date.now, fetchImpl = globalThis.fetch, timeoutMs = 20000 } = {}) {
   const t = now();
   const today = utcDay(t);
   const start = Number.isFinite(since) ? Math.min(utcDay(since), today) : monthStart(t);
@@ -149,7 +149,7 @@ async function fetchSpend(key, { priceOf, since = null, now = Date.now, fetchImp
     spent += todayUsd;
     return {
       ok: true, spent, today: todayUsd, estimated, unpricedTokens, start,
-      resetsAt: Number.isFinite(since) ? null : nextMonthStart(t), checkedAt: t,
+      resetsAt: Number.isFinite(since) ? (Number.isFinite(resetsAt) ? resetsAt : null) : nextMonthStart(t), checkedAt: t,
     };
   } catch (e) {
     return { ok: false, error: String(e.message || e).replace(/sk-ant-[\w-]+/g, '…'), checkedAt: t };
