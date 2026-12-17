@@ -1,5 +1,8 @@
 # Changelog
 
+## 12.0.18
+- Consistent meters: the API key table now fills its meters with the share *used*, like the plan limits, with the share beside it and `remaining/limit` and the refill time below. The status bar shows `API 2%` (used) instead of `API 98% left`.
+
 ## 12.0.17
 - Usage tooltip polish: a share is never shown above 100% (a window at 102% reads 100%), and the API table heading is shorter (*API limits*), so it no longer wraps onto two lines.
 

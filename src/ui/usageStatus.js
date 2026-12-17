@@ -204,7 +204,7 @@ class UsageStatus {
     const showCost = this.cfg('usage.showCost') && t.cost > 0;
     const w = this.bindingWindow();
 
-    this.item.text = `$(pulse) ${fmt(tokens)}${showCost ? ` · ${money(t.cost)}` : ''}${w ? ` · ${w.api ? l10n.t('API {0} left', pct(1 - w.utilization)) : `${w.id} ${pct(w.utilization)}`}` : ''}`;
+    this.item.text = `$(pulse) ${fmt(tokens)}${showCost ? ` · ${money(t.cost)}` : ''}${w ? ` · ${`${w.api ? 'API' : w.id} ${pct(w.utilization)}`}` : ''}`;
     this.item.backgroundColor = w && (w.status === 'rejected' || w.utilization >= 0.98)
       ? new vscode.ThemeColor('statusBarItem.errorBackground')
       : w && (w.status === 'allowed_warning' || w.utilization >= 0.9) ? new vscode.ThemeColor('statusBarItem.warningBackground') : undefined;
@@ -327,7 +327,7 @@ class UsageStatus {
     const ordered = [...this.apiLimits].sort((a, b) => Number(b.active) - Number(a.active) || left(b) - left(a));
     const fmt = util.formatTokens;
     const cellOf = (w) => (w
-      ? `${meter(1 - w.utilization, levelOf(w))} ${fmt(w.remaining)}/${fmt(w.limit)}<br>${w.resetAt ? limits.formatAt(w.resetAt) : '&nbsp;'}`
+      ? `${meter(w.utilization, levelOf(w))} ${pctCell(w)}<br>${fmt(w.remaining)}/${fmt(w.limit)}${w.resetAt ? ` · ${limits.formatAt(w.resetAt)}` : ''}`
       : '—<br>&nbsp;');
     const rows = ordered.map((r) => {
       const name = `${r.active ? '$(check) ' : ''}${clip(r.name.replace(/^ANTHROPIC_/, ''), 14)}`;
