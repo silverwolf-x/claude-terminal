@@ -866,10 +866,7 @@ test('plan limits: probe = smallest request; retries a retired model; reports er
   assert.deepStrictEqual([down.ok, down.error], [false, 'timed out']);
 });
 
-test('plan limits: bars and countdowns', () => {
-  assert.strictEqual(limits.filledCells(0.86), 17);
-  assert.strictEqual(limits.filledCells(0), 0);
-  assert.strictEqual(limits.filledCells(1.4, 10), 10);
+test('plan limits: countdowns', () => {
   const now = Date.UTC(2026, 10, 30, 9, 8);
   assert.strictEqual(limits.formatIn(now + 52 * 60e3, now), 'in 52m');
   assert.strictEqual(limits.formatIn(now + 3 * 3600e3, now), 'in 3h');

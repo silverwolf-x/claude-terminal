@@ -92,6 +92,8 @@ const vscode = {
       terminals.push(t);
       return t;
     },
+    activeColorTheme: { kind: 2 },
+    onDidChangeActiveColorTheme: () => ({ dispose() {} }),
     onDidChangeActiveTerminal: onActiveTerminal.event,
     onDidChangeWindowState: () => ({ dispose() {} }),
     onDidCloseTerminal: () => ({ dispose() {} }),

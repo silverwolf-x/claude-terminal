@@ -215,12 +215,6 @@ function windowWorth(results, spent, now = Date.now()) {
   return out;
 }
 
-/** How many of `width` meter cells a fraction fills: 14 of 20 for 0.7 (clamped to 0..width). */
-function filledCells(fraction, width = 20) {
-  const f = Math.max(0, Math.min(1, Number(fraction) || 0));
-  return Math.round(f * width);
-}
-
 /** "in 52m", "in 3h 5m", "in 4d 11h", "now". */
 function formatIn(at, now = Date.now()) {
   const m = Math.round((at - now) / 60000);
@@ -240,4 +234,4 @@ function formatAt(at, now = Date.now()) {
   return d.toDateString() === new Date(now).toDateString() ? time : `${d.toLocaleDateString(loc, { weekday: 'short' })} ${time}`;
 }
 
-module.exports = { PROBE_MODELS, API_PROBE_MODELS, ACTIVE_ENV, findTokens, findApiKeys, parseLimitHeaders, probeLimits, probeApiKey, windowWorth, filledCells, formatIn, formatAt };
+module.exports = { PROBE_MODELS, API_PROBE_MODELS, ACTIVE_ENV, findTokens, findApiKeys, parseLimitHeaders, probeLimits, probeApiKey, windowWorth, formatIn, formatAt };

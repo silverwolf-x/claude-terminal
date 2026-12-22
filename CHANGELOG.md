@@ -1,5 +1,11 @@
 # Changelog
 
+## 12.0.24
+- **A redrawn usage tooltip.** It is now a picture instead of Markdown tables, which could not control column widths or a meter's length. Every limit is one line with the same columns: a meter, the share used, *used / limit* in dollars, and when it resets. Plan windows and the API credit read alike (*≈$70 / $260*, *≈$9.44 / $100.00*).
+- **Meters are to scale.** They had six cells, so 9%, 17% and 24% all looked the same and 5% looked empty.
+- **Today at a glance:** the total, a bar showing how the models share it, and the four kinds of token side by side.
+- Light, dark and both high-contrast themes have their own colors, and the picture follows a theme change. Screen readers get the same content as text.
+
 ## 12.0.23
 - **Subagents and team mode now count.** Today's tokens and cost only covered the main sessions: Claude Code writes subagents, teammates and workflow agents to files of their own (`<session>/subagents/`), which were never read. A message copied into a second transcript (a resumed or forked session) is counted once.
 - **What the plan limits are worth in dollars.** The 5-hour and weekly columns show the value of the full window at API list prices (*5 hours ≈$260*), and each token what it has left (*≈$200 left*). It is the dollars spent on this computer since the window opened, divided by the share used, so it needs at least 5% used. With several accounts it assumes they are on the same plan.
