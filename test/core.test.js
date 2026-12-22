@@ -873,37 +873,33 @@ test('plan limits: probe = smallest request; retries a retired model; reports er
   assert.deepStrictEqual([down.ok, down.error], [false, 'timed out']);
 });
 
-test('plan limits: what a full window is worth, measured while Claude Code is the only one using it', () => {
+test('plan limits: what a full window is worth, in dollars from the first check', () => {
   const H = 3600e3;
   const t0 = 1000 * H;
   const state = {};
   const spends = []; // [time, dollars]
   let weekly;
   const check = (at, active, shares) => {
-    const results = Object.entries(shares).map(([key, [utilization, resetAt, week = 0]]) => (
+    const results = Object.entries(shares).map(([key, [utilization, resetAt, week]]) => (
       { key, active: key === active, ok: true, windows: [{ id: '5h', utilization, resetAt }, { id: '7d', utilization: week, resetAt: t0 + 100 * H }] }));
     const worth = limits.learnWorth(state, results, (since) => spends.reduce((sum, [t, usd]) => sum + (t >= since && t < at ? usd : 0), 0), at);
-    weekly = Object.fromEntries(Object.entries(worth).map(([k, v]) => [k, v['7d']]));
+    weekly = Object.fromEntries(Object.entries(worth).map(([k, v]) => [k, Math.round(v['7d'])]));
     return Object.fromEntries(Object.entries(worth).map(([k, v]) => [k, Math.round(v['5h'])]));
   };
   const end = t0 + 5 * H;
   spends.push([t0 + 1, 20]);
-  assert.deepStrictEqual(check(t0 + H, 'big', { big: [0.1, end], small: [0.3, end, 0.05] }), {}, 'which account the dollars before the first check belong to is not known');
+  assert.deepStrictEqual(check(t0 + H, 'big', { big: [0.1, end, 0.02], small: [0.3, end, 0.02] }), { big: 50, small: 50 }, 'all dollars over all shares: 20 / 0.4');
+  assert.deepStrictEqual(weekly, { big: 500, small: 500 }, 'the week too: 20 / 0.04');
   spends.push([t0 + H + 1, 20]);
-  assert.deepStrictEqual(check(t0 + 1.5 * H, 'big', { big: [0.2, end], small: [0.3, end, 0.05] }), { big: 200 }, 'a spare is not guessed at');
+  assert.deepStrictEqual(check(t0 + 1.5 * H, 'big', { big: [0.2, end, 0.04], small: [0.3, end, 0.02] }), { big: 182, small: 80 }, 'measured: 20 / (0.1 + 0.01); the spare: 40 / 0.5');
   spends.push([t0 + 1.5 * H + 1, 2]);
-  assert.deepStrictEqual(check(t0 + 2 * H, 'big', { big: [0.5, end], small: [0.3, end, 0.05] }), { big: 200 }, 'mostly another program: this rise does not pull down what was measured alone');
+  assert.deepStrictEqual(check(t0 + 2 * H, 'big', { big: [0.6, end, 0.12], small: [0.3, end, 0.02] }).big, 182, 'mostly another program: it does not pull the measurement down');
   spends.push([t0 + 2 * H + 1, 40]);
-  assert.deepStrictEqual(check(t0 + 3 * H, 'big', { big: [0.7, end], small: [0.3, end, 0.05] }), { big: 200 });
-  spends.push([t0 + 3 * H + 1, 50]);
-  assert.deepStrictEqual(check(t0 + 4 * H, 'small', { big: [0.8, end], small: [0.4, end, 0.075] }), { big: 200 }, 'switched in between: nobody knows who paid');
-  spends.push([t0 + 4 * H + 1, 4]);
-  assert.deepStrictEqual(check(t0 + 4.5 * H, 'small', { big: [0.8, end], small: [0.5, end, 0.1] }), { big: 200, small: 40 }, 'each account has its own');
+  assert.deepStrictEqual(check(t0 + 3 * H, 'small', { big: [0.7, end, 0.14], small: [0.4, end, 0.04] }), { big: 182, small: 75 }, 'switched in between: those dollars are not credited to small, which stays pooled, 82 / 1.1');
+  spends.push([t0 + 3 * H + 1, 4]);
+  assert.deepStrictEqual(check(t0 + 3.5 * H, 'small', { big: [0.7, end, 0.14], small: [0.5, end, 0.06] }), { big: 182, small: 36 }, 'each account has its own: 4 / (0.1 + 0.01)');
   const next = t0 + 11 * H;
-  assert.deepStrictEqual(check(t0 + 6 * H, 'small', { big: [0, next], small: [0.1, next, 0.1] }), { big: 200, small: 40 }, 'a new window starts from the last estimate');
-  // Another program uses it; both shares see that, so the week is still measured: 40% of a 5-hour window was 10% of it.
-  check(t0 + 7 * H, 'small', { big: [0, next], small: [0.5, next, 0.2] });
-  assert.strictEqual(Math.round(weekly.small), 160);
+  assert.deepStrictEqual(check(t0 + 6 * H, 'small', { big: [0, next, 0.14], small: [0.1, next, 0.08] }), { big: 182, small: 36 }, 'a new window keeps the estimate');
 });
 
 // What a plain Claude Platform request really returned (values from an actual response).

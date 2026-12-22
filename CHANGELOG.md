@@ -1,5 +1,8 @@
 # Changelog
 
+## Unreleased
+- **Plan limits show dollars at once and follow use.** Every limit row has its dollars from the first check, instead of after a 5% rise, and use from before that check counts too. A check now also runs after about 1% of the 5-hour window was spent, at most once a minute. What 12.0.25 and 12.0.26 measured is kept.
+
 ## 12.0.26
 - **New windows show usage at once.** Every new window read the last seven days of transcripts again. The counts are now kept in `~/.claude/claude-terminal-state/usage.json`, and a new window reads only what was added since (about 0.05 s instead of 1.2 s with 1 GB of transcripts). The first window after the update still reads the whole week once.
 - **A smaller package that loads faster.** The extension ships as one minified bundle: 15 files instead of 42, and its code loads in about 5 ms instead of 13 ms.

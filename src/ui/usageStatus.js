@@ -17,6 +17,8 @@ const { draw } = require('./usageCard');
 const REFRESH_COMMAND = 'claude-terminal.refreshUsage';
 /** A click can force a limit check, but not more often than this. */
 const MIN_FORCED_GAP_MS = 10 * 1000;
+/** Checks started by spending come at most this often. */
+const MIN_SPEND_GAP_MS = 60 * 1000;
 /** Each check is one tiny request per token; beyond this many the footer says how many were left out. */
 const MAX_TOKENS = 20;
 const kinds = () => [
@@ -118,6 +120,7 @@ class UsageStatus {
       this.day = today;
       this.render(t);
       this.checkListed(Object.keys(t.byModel));
+      this.checkAfterSpending();
     } catch (e) {
       this.dirty = true;
       this.log.warn(`Usage calc failed: ${e.message}`);
@@ -185,6 +188,19 @@ class UsageStatus {
     };
   }
 
+  /** What Claude Code spent after the last check; it went to the subscription in use. */
+  spentSinceCheck() {
+    if (!this.atCheck || !this.totals || this.apiLimits.some((r) => r.active)) return 0;
+    return Math.max(0, claudeCost(this.totals) - (this.atCheck.day === this.day ? this.atCheck.usd : 0));
+  }
+
+  /** Another check once about 1% of the 5-hour window was spent, so the shares and estimates follow use. */
+  checkAfterSpending() {
+    if (!this.limitsEvery || this.limitsBusy || !this.cfg('usage.showCost') || Date.now() - this.limitsAt < MIN_SPEND_GAP_MS) return;
+    const full = this.worth[this.limits.find((r) => r.active)?.key]?.['5h'];
+    if (full && this.spentSinceCheck() >= full / 100) this.refreshLimits();
+  }
+
   /** Check every configured subscription token and API key, and the API spend (in parallel). `force`: an explicit click. */
   async refreshLimits(force = false) {
     if (!this.cfg('usage.showLimits') || this.limitsBusy) return;
@@ -224,6 +240,7 @@ class UsageStatus {
     await this.tracker.refresh(Date.now() - HISTORY_MS);
     let state = {};
     try { state = readJson(this.worthFile); } catch (e) { this.log.warn(`Limit estimates start over: ${e.message}`); }
+    if (!state.windows) state = limits.fromOlderState(state);
     // While an API key is in use it pays, not a subscription.
     const viaKey = this.apiLimits.some((r) => r.active);
     const accounts = this.limits.map((r) => ({ ...r, active: r.active && !viaKey }));
@@ -365,8 +382,7 @@ class UsageStatus {
       .filter(([id]) => this.limits.some((r) => r.ok && r.windows.some((w) => w.id === id)));
     // Otherwise the clock time, with the weekday whenever it is not today: never a time that reads as earlier today.
     const resets = (w) => (!w.resetAt ? '' : w.resetAt - now < 3600 * 1000 ? limits.formatIn(w.resetAt, now) : limits.formatAt(w.resetAt, now));
-    const live = this.atCheck && this.totals && !this.apiLimits.some((r) => r.active);
-    const since = live ? Math.max(0, claudeCost(this.totals) - (this.atCheck.day === this.day ? this.atCheck.usd : 0)) : 0;
+    const since = this.spentSinceCheck();
     const compact = this.limits.length > 4; // many tokens: one line for each spare, or they outgrow the window
     // The token in use, then the others by headroom (the best one to switch to first), failed ones last.
     const headroom = (r) => (r.active ? -2 : !r.ok ? 2 : (fullest(r.windows)?.utilization ?? 0));
