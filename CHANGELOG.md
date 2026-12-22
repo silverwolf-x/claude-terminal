@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 12.0.27
 - **Plan limits show dollars at once and follow use.** Every limit row has its dollars from the first check, instead of after a 5% rise, and use from before that check counts too. A check now also runs after about 1% of the 5-hour window was spent, at most once a minute. What 12.0.25 and 12.0.26 measured is kept.
 
 ## 12.0.26
