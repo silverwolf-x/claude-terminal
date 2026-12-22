@@ -2,6 +2,7 @@
 
 ## 12.0.23
 - **Subagents and team mode now count.** Today's tokens and cost only covered the main sessions: Claude Code writes subagents, teammates and workflow agents to files of their own (`<session>/subagents/`), which were never read. A message copied into a second transcript (a resumed or forked session) is counted once.
+- **What the plan limits are worth in dollars.** The 5-hour and weekly columns show the value of the full window at API list prices (*5 hours ≈$260*), and each token what it has left (*≈$200 left*). It is the dollars spent on this computer since the window opened, divided by the share used, so it needs at least 5% used. With several accounts it assumes they are on the same plan.
 - **Faster refresh.** Only the lines that carry usage are decoded, and prices are looked up once a model instead of once a message.
 - A transcript that cannot be read or parsed is now reported in the log instead of being skipped silently.
 

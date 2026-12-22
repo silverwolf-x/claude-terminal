@@ -184,6 +184,37 @@ async function probeApiKey(key, { model: preferred, fetchImpl = globalThis.fetch
   return { ok: false, error: lastError || l10n.t('no answer'), checkedAt: now() };
 }
 
+const HOUR = 3600 * 1000;
+/** How long each window is, and the models that count toward it. */
+const WINDOWS = {
+  '5h': { span: 5 * HOUR, models: /claude/ }, '7d': { span: 7 * 24 * HOUR, models: /claude/ }, '7d_oi': { span: 7 * 24 * HOUR, models: /fable/ },
+};
+/** Shares come in whole percents: below this many in total, the dollars would be mostly rounding error. */
+const MIN_SHARE = 0.05;
+
+/**
+ * What a full limit window is worth in dollars at API list prices: the dollars spent on this computer
+ * since it opened, over the share they used. Transcripts do not say which account paid, so the shares
+ * of all accounts are added up (accounts on the same plan). Use on another computer or on claude.ai
+ * raises the share but not the dollars, and makes the result too low.
+ * @param {{ok: boolean, windows?: {id: string, utilization: number, resetAt?: number}[]}[]} results one per account
+ * @param {(since: number, models: RegExp) => number} spent dollars since a time
+ * @returns {Record<string, number>} window id -> dollars; a window that cannot be estimated is absent
+ */
+function windowWorth(results, spent, now = Date.now()) {
+  const out = {};
+  for (const [id, { span, models }] of Object.entries(WINDOWS)) {
+    const all = results.filter((r) => r.ok).map((r) => r.windows.find((w) => w.id === id));
+    if (all.includes(undefined)) continue; // an account that does not report its share: nothing to divide by
+    const used = all.filter((w) => w.utilization > 0 && w.resetAt > now);
+    const share = used.reduce((s, w) => s + w.utilization, 0);
+    if (share < MIN_SHARE) continue;
+    const usd = spent(Math.min(...used.map((w) => w.resetAt - span)), models);
+    if (usd > 0) out[id] = usd / share;
+  }
+  return out;
+}
+
 /** How many of `width` meter cells a fraction fills: 14 of 20 for 0.7 (clamped to 0..width). */
 function filledCells(fraction, width = 20) {
   const f = Math.max(0, Math.min(1, Number(fraction) || 0));
@@ -209,4 +240,4 @@ function formatAt(at, now = Date.now()) {
   return d.toDateString() === new Date(now).toDateString() ? time : `${d.toLocaleDateString(loc, { weekday: 'short' })} ${time}`;
 }
 
-module.exports = { PROBE_MODELS, API_PROBE_MODELS, ACTIVE_ENV, findTokens, findApiKeys, parseLimitHeaders, probeLimits, probeApiKey, filledCells, formatIn, formatAt };
+module.exports = { PROBE_MODELS, API_PROBE_MODELS, ACTIVE_ENV, findTokens, findApiKeys, parseLimitHeaders, probeLimits, probeApiKey, windowWorth, filledCells, formatIn, formatAt };

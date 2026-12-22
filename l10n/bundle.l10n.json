@@ -165,6 +165,7 @@
 	"checking…": "checking…",
 	"no Claude subscription token ({0}) or API key ({1}) in {2} or {3}.": "no Claude subscription token ({0}) or API key ({1}) in {2} or {3}.",
 	"(all {0} tokens)": "(all {0} tokens)",
+	"{0} left": "{0} left",
 	"+{0} not checked": "+{0} not checked",
 	"API credit": "API credit",
 	"Add an Admin key ({0}) as {1} in {2} to see the dollars spent.": "Add an Admin key ({0}) as {1} in {2} to see the dollars spent.",

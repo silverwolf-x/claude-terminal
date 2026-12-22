@@ -25,10 +25,10 @@ const plan = { name: 'CLAUDE_CODE_OAUTH_TOKEN', active: true, ok: true, windows:
   { id: '7d', utilization: 0.72, resetAt: Date.now() + 3 * DAY },
 ] };
 /** A UsageStatus with only what the limits table reads: the settings, the checks and the spend. */
-function status({ credit = {}, keys = [{ name: 'ANTHROPIC_API_KEY', active: true, ok: true }], spend, limits = [plan] }) {
+function status({ credit = {}, keys = [{ name: 'ANTHROPIC_API_KEY', active: true, ok: true }], spend, limits = [plan], worth = {} }) {
   const s = Object.create(UsageStatus.prototype);
   s.cfg = (k) => ({ 'usage.apiCredit': credit })[k];
-  Object.assign(s, { limits, apiLimits: keys, apiSpend: spend, limitsAt: 1, limitsSkipped: 0 });
+  Object.assign(s, { limits, apiLimits: keys, apiSpend: spend, limitsAt: 1, limitsSkipped: 0, worth });
   return s;
 }
 const tooltip = (s) => { const md = { value: '', appendMarkdown(x) { this.value += x; } }; s.renderLimits(md); return md.value; };
@@ -37,14 +37,16 @@ const spend = (o = {}) => ({ ok: true, spent: 1.64, today: 1.25, estimated: true
 const rows = (md) => md.split('\n').filter((l) => l.startsWith('|') && !l.startsWith('|:--')).map((l) => l.slice(2, -2).split(' | '));
 
 test('the API credit is part of the plan table: its meter sits in the same column as the plan meters', () => {
-  const md = tooltip(status({ credit: { amount: 5, since: '2026-12-17' }, spend: spend() }));
+  const md = tooltip(status({ credit: { amount: 5, since: '2026-12-17' }, spend: spend(), worth: { '5h': 262 } }));
   const r = rows(md);
   assert.strictEqual(md.split('\n').filter((l) => l.startsWith('|:--')).length, 1, 'one table, one header separator');
   assert.ok(r.every((cells) => cells.length === r[0].length), 'every row has the same number of cells');
   assert.deepStrictEqual(r[2], ['**API credit**', '**Spent**', '**Left**', '**Today**'], 'a header row of its own');
   const [name, spent, left, today] = r[3];
   assert.match(name, /\$\(check\) API\\_KEY<br>&nbsp;/);
-  assert.match(r[1][1], /█.* 50%<br>/, 'a plan cell: meter and share, then the reset');
+  assert.strictEqual(r[0][1], '5 hours ≈$260', 'what the full window is worth');
+  assert.match(r[1][1], /█.* 50%<br>≈\$130 left · /, 'a plan cell: meter and share, then the dollars left and the reset');
+  assert.doesNotMatch(r[1][2], /\$/, 'no estimate, no dollars');
   assert.match(spent, /█.* 33%<br>≈\$1\.64 \/ \$5\.00$/, 'the same shape in the same column');
   assert.match(left, /^\$3\.36<br>/);
   assert.match(today, /^≈\$1\.25<br>/);

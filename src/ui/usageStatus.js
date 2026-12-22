@@ -8,7 +8,7 @@ const util = require('../util');
 const l10n = require('../l10n');
 const limits = require('../core/limits');
 const apiSpend = require('../core/apiSpend');
-const { UsageTracker, dayStart, resolvePrice } = require('../usage');
+const { HISTORY_MS, UsageTracker, dayStart, resolvePrice } = require('../usage');
 const { PriceBook } = require('../pricing');
 
 const REFRESH_COMMAND = 'claude-terminal.refreshUsage';
@@ -24,6 +24,8 @@ const kinds = () => [
 ];
 
 const money = (x) => `$${x.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+/** An estimate, to two digits: `≈$260`. */
+const about = (x) => `≈$${Number(x.toPrecision(2)).toLocaleString('en-US')}`;
 /** At most n characters (escaped for a table cell): long names and messages must not widen a column. */
 const clip = (s, n) => cell(String(s).length > n ? `${String(s).slice(0, n - 1)}…` : s);
 const pct = (u) => `${Math.min(100, Math.max(0, Math.round(u * 100)))}%`;
@@ -84,6 +86,8 @@ class UsageStatus {
     this.apiSpend = null;
     /** The credit start day the spend was counted from (usage.apiCredit `since`), to refetch on a change. */
     this.spendSince = '';
+    /** What each full limit window is worth in dollars (window id -> USD), as last estimated. */
+    this.worth = {};
     this.limitsAt = 0;
     this.limitsBusy = false;
     this.limitsTimer = null;
@@ -184,6 +188,7 @@ class UsageStatus {
         Promise.all(allKeys.slice(0, MAX_TOKENS).map(async (t) => ({ name: t.name, active: !!t.active, ...(await limits.probeApiKey(t.token, { model })) }))),
         adminKey ? apiSpend.fetchSpend(adminKey.token, { priceOf, since, resetsAt }) : null,
       ]);
+      await this.estimateWorth(custom);
       for (const r of [...this.limits, ...this.apiLimits]) if (!r.ok) this.log.warn(`Plan limits for ${r.name}: ${r.error}`);
       if (this.apiSpend && !this.apiSpend.ok) this.log.warn(`API spend: ${this.apiSpend.error}`);
     } catch (e) {
@@ -193,6 +198,16 @@ class UsageStatus {
       this.limitsBusy = false;
     }
     if (this.totals) this.render(this.totals);
+  }
+
+  /** Right after a check, so the dollars and the shares are of the same moment. A window too fresh to tell keeps its last estimate. */
+  async estimateWorth(custom) {
+    // With an API key in use, the transcripts' dollars are not the subscription's.
+    if (!this.cfg('usage.showCost') || this.apiLimits.some((r) => r.active)) { this.worth = {}; return; }
+    if (!this.limits.some((r) => r.ok)) return;
+    await this.tracker.refresh(Date.now() - HISTORY_MS);
+    const spent = (since, models) => this.tracker.tally.totals(since, custom, this.priceTable(), models).cost;
+    this.worth = { ...this.worth, ...limits.windowWorth(this.limits, spent) };
   }
 
   /**
@@ -329,8 +344,9 @@ class UsageStatus {
   }
 
   /**
-   * Subscription tokens: one column per limit window, a cell is the meter and share used, then when
-   * the window resets (in N within the hour, else the time).
+   * Subscription tokens: one column per limit window, headed by what the full window is worth at API
+   * prices. A cell is the meter and share used, then the dollars left and when the window resets (in N
+   * within the hour, else the time).
    * @returns {{line: string} | {head: string[], rows: string[][]}}
    */
   planSection(heading) {
@@ -344,14 +360,15 @@ class UsageStatus {
     // 5 hours, weekly and Fable's weekly, the one model with a weekly limit of its own. A column no
     // token reports (no Fable on the plan) is left out.
     const columns = [
-      { head: l10n.t('5 hours'), pick: (ws) => ws.find((w) => w.id === '5h') },
-      { head: l10n.t('Weekly'), pick: (ws) => ws.find((w) => w.id === '7d') },
-      { head: l10n.t('Weekly · {0}', 'Fable'), pick: (ws) => ws.find((w) => w.id === '7d_oi') },
-    ].filter((c) => this.limits.some((r) => r.ok && c.pick(r.windows)));
+      { head: l10n.t('5 hours'), id: '5h' },
+      { head: l10n.t('Weekly'), id: '7d' },
+      { head: l10n.t('Weekly · {0}', 'Fable'), id: '7d_oi' },
+    ].map((c) => ({ ...c, pick: (ws) => ws.find((w) => w.id === c.id) })).filter((c) => this.limits.some((r) => r.ok && c.pick(r.windows)));
+    const left = (w) => (this.worth[w.id] ? l10n.t('{0} left', about(this.worth[w.id] * Math.max(0, 1 - w.utilization))) : '');
     // Within the hour: in N minutes. Otherwise the clock time, with the weekday whenever it is not today, so a
     // 5-hour window that resets after midnight reads "Thu 01:15", never as a time earlier today.
     const resets = (w) => (!w.resetAt ? '' : w.resetAt - now < 3600 * 1000 ? limits.formatIn(w.resetAt, now) : limits.formatAt(w.resetAt, now));
-    const windowCell = (w) => (w ? `${meter(w.utilization, levelOf(w))} ${pctCell(w)}<br>${w.resetAt ? resets(w) : '&nbsp;'}` : '—<br>&nbsp;');
+    const windowCell = (w) => (w ? `${meter(w.utilization, levelOf(w))} ${pctCell(w)}<br>${left(w) ? `${left(w)} · ${resets(w)}&nbsp;&nbsp;&nbsp;` : resets(w) || '&nbsp;'}` : '—<br>&nbsp;');
     // Many tokens: spare ones get one line each (small meter, share, when it resets), or 20 tokens
     // outgrow the window and the footer is cut off.
     const compact = this.limits.length > 4;
@@ -369,7 +386,7 @@ class UsageStatus {
       return [`${name}${twoLines ? '<br>&nbsp;' : ''}`, ...columns.map((c) => (twoLines ? windowCell : lineCell)(c.pick(r.windows)))];
     });
     if (this.limitsSkipped) rows.push([`_${l10n.t('+{0} not checked', this.limitsSkipped)}_`]);
-    return { head: [heading, ...columns.map((c) => c.head)], rows };
+    return { head: [heading, ...columns.map((c) => (this.worth[c.id] ? `${c.head} ${about(this.worth[c.id])}` : c.head))], rows };
   }
 
   /**
