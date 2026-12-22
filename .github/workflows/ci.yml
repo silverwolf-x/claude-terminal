@@ -19,11 +19,13 @@ jobs:
       - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v7
         with:
-          node-version: 20
+          node-version: lts/*
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - run: pnpm run package
       - run: pnpm run check
-      - run: pnpm dlx @vscode/vsce package --no-dependencies
+        env:
+          EXTENSION_ENTRY: ../dist/extension # the end-to-end tests run on the bundle that ships
       - uses: actions/upload-artifact@v7
         with:
           name: vsix

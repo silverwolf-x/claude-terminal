@@ -1,6 +1,7 @@
 // Phone / remote push: ntfy or a generic webhook (which also covers Bark, Telegram, Slack… bridges).
-
 const l10n = require('./l10n');
+const { request } = require('./core/http');
+
 const PROVIDERS = ['ntfy', 'webhook'];
 
 /**
@@ -46,17 +47,11 @@ function shapeContent(mode, { kind, project, message }) {
   return { title: base, message: generic };
 }
 
-async function sendPush(cfg, n, fetchImpl = globalThis.fetch) {
+async function sendPush(cfg, n, fetchImpl) {
   const req = buildPushRequest(cfg, n);
   if (!req) throw new Error(l10n.t('Push is not configured (check provider settings).'));
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), 10000);
-  try {
-    const res = await fetchImpl(req.url, { ...req.init, signal: ctrl.signal });
-    if (!res.ok) throw new Error(`HTTP ${res.status}: ${(await res.text()).slice(0, 200)}`);
-  } finally {
-    clearTimeout(timer);
-  }
+  const { status, body } = await request(req.url, req.init, { fetchImpl, timeoutMs: 10000 });
+  if (status < 200 || status > 299) throw new Error(`HTTP ${status}: ${body.slice(0, 200)}`);
 }
 
 module.exports = { PROVIDERS, buildPushRequest, sendPush, shapeContent };

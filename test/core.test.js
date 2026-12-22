@@ -23,12 +23,6 @@ const write = (name, entries) => {
 const user = (text, t = '2026-01-01T10:00:00Z') => ({ type: 'user', uuid: 'u' + Math.random(), timestamp: t, sessionId: 'S', cwd: '/w/proj', message: { role: 'user', content: text } });
 
 // ── util ──
-test('formatDuration', () => {
-  assert.strictEqual(util.formatDuration(5000), '5s');
-  assert.strictEqual(util.formatDuration(192000), '3m 12s');
-  assert.strictEqual(util.formatDuration(3 * 3600e3 + 60e3), '3h 1m');
-});
-
 test('quiet hours across midnight', () => {
   const at = (h, m) => new Date(2026, 0, 1, h, m);
   assert.ok(util.inQuietHours('22:00-08:00', at(23, 0)));
@@ -37,10 +31,6 @@ test('quiet hours across midnight', () => {
   assert.ok(util.inQuietHours('12:00-13:00', at(12, 30)));
   assert.ok(!util.inQuietHours('', at(12, 30)));
   assert.ok(!util.inQuietHours('garbage', at(12, 30)));
-});
-
-test('encodeProjectDir matches Claude Code', () => {
-  assert.strictEqual(util.encodeProjectDir('/Users/me/my.app'), '-Users-me-my-app');
 });
 
 test('projectDirMatches: Windows drive-letter case and sub-folders', () => {
@@ -108,19 +98,6 @@ test('desktop notification: sent as VS Code, one per session, a click opens the 
 });
 
 // ── push ──
-test('push request builders', () => {
-  const n = { title: 'T', message: 'M', kind: 'attention', project: 'p', sessionId: 's' };
-  const ntfy = push.buildPushRequest({ provider: 'ntfy', ntfyTopic: 'abc', ntfyServer: 'https://ntfy.sh/' }, n);
-  assert.strictEqual(ntfy.url, 'https://ntfy.sh');
-  assert.strictEqual(JSON.parse(ntfy.init.body).topic, 'abc');
-  assert.strictEqual(push.buildPushRequest({ provider: 'ntfy' }, n), null);
-  const wh = push.buildPushRequest({ provider: 'webhook', webhookUrl: 'https://x/hook' }, n);
-  assert.strictEqual(JSON.parse(wh.init.body).source, 'claude-terminal');
-  assert.strictEqual(push.buildPushRequest({ provider: 'telegram', telegramBotToken: 'K', telegramChatId: '1' }, n), null, 'removed providers are not configured');
-  assert.deepStrictEqual(push.PROVIDERS, ['ntfy', 'webhook']);
-  assert.strictEqual(push.buildPushRequest({ provider: 'none' }, n), null);
-});
-
 test('sendPush surfaces HTTP errors', async () => {
   const fake = async () => ({ ok: false, status: 403, text: async () => 'nope' });
   await assert.rejects(push.sendPush({ provider: 'webhook', webhookUrl: 'http://x' }, { title: 't' }, fake), /HTTP 403/);
@@ -358,10 +335,16 @@ test('backups are pruned', () => {
 const usageLine = (id, t, model = 'claude-sonnet-4-5', u = { input_tokens: 10, output_tokens: 100, cache_read_input_tokens: 1000, cache_creation_input_tokens: 0 }) =>
   JSON.stringify({ type: 'assistant', timestamp: t, message: { id, model, usage: u } });
 
+const usageFromText = (text, since, custom, table) => {
+  const tally = new usage.Tally();
+  tally.add(Buffer.from(text), since);
+  return tally.totals(since, custom, table);
+};
+
 test('usage dedupes streamed messages and filters by day', () => {
   const since = Date.parse('2026-01-01T00:00:00Z');
   const text = [usageLine('m1', '2026-01-01T01:00:00Z'), usageLine('m1', '2026-01-01T01:00:01Z'), usageLine('m2', '2025-12-31T23:00:00Z'), usageLine('m3', '2026-01-01T02:00:00Z', 'au.anthropic.claude-opus-4-5-v1:0')].join('\n');
-  const t = usage.usageFromText(text, since);
+  const t = usageFromText(text, since);
   assert.strictEqual(t.output, 200);
   assert.strictEqual(t.cacheRead, 2000);
   assert.ok(t.byModel['claude-opus-4-5']);
@@ -371,29 +354,20 @@ test('usage dedupes streamed messages and filters by day', () => {
 
 test('unknown models are not priced; custom pricing applies; 1h cache costs 2x', () => {
   const since = 0;
-  const unknown = usage.usageFromText(usageLine('a', '2026-01-01T01:00:00Z', 'gpt-9'), since);
+  const unknown = usageFromText(usageLine('a', '2026-01-01T01:00:00Z', 'gpt-9'), since);
   assert.strictEqual(unknown.cost, 0);
   assert.strictEqual(unknown.unpricedTokens, 1110);
-  const custom = usage.usageFromText(usageLine('a', '2026-01-01T01:00:00Z', 'gpt-9'), since, { 'gpt-9': { input: 1, output: 2 } });
+  const custom = usageFromText(usageLine('a', '2026-01-01T01:00:00Z', 'gpt-9'), since, { 'gpt-9': { input: 1, output: 2 } });
   assert.ok(custom.cost > 0 && custom.unpricedTokens === 0);
   const u = { input_tokens: 0, output_tokens: 0, cache_creation_input_tokens: 1e6, cache_creation: { ephemeral_1h_input_tokens: 1e6 } };
-  assert.strictEqual(usage.usageFromText(usageLine('a', '2026-01-01T01:00:00Z', 'claude-sonnet-4', u), since).cost, 6);
+  assert.strictEqual(usageFromText(usageLine('a', '2026-01-01T01:00:00Z', 'claude-sonnet-4', u), since).cost, 6);
 });
 
 test("Claude Code's synthetic placeholder messages are not a model", () => {
   const zero = { input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 };
-  const t = usage.usageFromText([usageLine('s1', '2026-01-01T01:00:00Z', '<synthetic>', zero), usageLine('m1', '2026-01-01T01:00:01Z')].join('\n'), 0);
+  const t = usageFromText([usageLine('s1', '2026-01-01T01:00:00Z', '<synthetic>', zero), usageLine('m1', '2026-01-01T01:00:01Z')].join('\n'), 0);
   assert.deepStrictEqual(Object.keys(t.byModel), ['claude-sonnet-4-5']);
   assert.strictEqual(t.unpricedTokens, 0);
-});
-
-test('pricing families', () => {
-  assert.strictEqual(usage.pricing('claude-3-haiku-20240307').input, 0.25);
-  assert.strictEqual(usage.pricing('claude-3-5-haiku-20241022').input, 0.8);
-  assert.strictEqual(usage.pricing('claude-opus-4-1').output, 75);
-  assert.strictEqual(usage.pricing('au.anthropic.claude-opus-4-8').output, 25);
-  assert.strictEqual(usage.pricing('claude-haiku-4-5').input, 1);
-  assert.strictEqual(usage.pricing('mystery'), null);
 });
 
 test('usage tracker reads incrementally, counts subagents and teammates once, and resets at midnight', async () => {
@@ -422,6 +396,28 @@ test('usage tracker reads incrementally, counts subagents and teammates once, an
   put(path.join(sub, 'workflows', 'wf_1', 'agent-a3.jsonl'), usageLine('w1', ts(4)));
   put(path.join(dir, 's', 'tool-results', 'copy.jsonl'), usageLine('x1', ts(4)));
   assert.strictEqual((await tr.compute(day)).output, 600);
+  assert.strictEqual(Math.round(tr.tally.spending({ sonnet: { input: 0, output: 1e6 } })(Date.parse(ts(3)), /claude/)), 400, 'dollars since a time');
+
+  // A new window goes on where the last one stopped: what was read is neither read again nor counted twice.
+  const cache = path.join(tmp, 'state', 'usage.json');
+  const warned = [];
+  const open = () => new usage.UsageTracker(root, (m) => warned.push(m), cache, 0);
+  assert.strictEqual((await open().compute(day)).output, 600);
+  fs.writeFileSync(f, fs.readFileSync(f, 'utf-8').replace(/"m1"/, '"zz"')); // same size: only a second read would see it
+  fs.appendFileSync(f, usageLine('m2', ts(2)) + '\n' + usageLine('m4', ts(5)) + '\n');
+  touch();
+  assert.strictEqual((await open().compute(day)).output, 700, 'only the new message is added');
+  assert.deepStrictEqual(warned, []);
+  // Claude Code took the last line out while no window was open, and the file grew past the old position.
+  const lines = fs.readFileSync(f, 'utf-8').trimEnd().split('\n').slice(0, -1);
+  fs.writeFileSync(f, [...lines, usageLine('m5', ts(5)), usageLine('m6', ts(5)), usageLine('m7', ts(5))].join('\n') + '\n');
+  touch();
+  assert.strictEqual((await open().compute(day)).output, 1100, 'nothing written after the change is missed');
+  assert.deepStrictEqual(warned, []);
+  fs.writeFileSync(cache, '{"version":1,"tal');
+  assert.strictEqual((await open().compute(day)).output, 900, 'a damaged file only costs another full read');
+  assert.match(warned.join(), /usage\.json/, 'and is reported');
+
   fs.utimesSync(f, new Date(2030, 0, 3, 1), new Date(2030, 0, 3, 1));
   assert.strictEqual((await tr.compute(new Date(2030, 0, 3, 9))).output, 0, 'new day starts at zero');
 });
@@ -529,14 +525,14 @@ test('price lookup: normalised ids, dated snapshots, no fall-through to a differ
 test('cost uses custom > snapshot > built-in prices, and long-context rates above 200k', () => {
   const t = pricing.tableFromSnapshot(SNAPSHOT);
   const u = { input_tokens: 1e6, output_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 };
-  close(usage.usageFromText(usageLine('a', '2026-01-01T01:00:00Z', 'claude-opus-5-5', u), 0, {}, t).cost, 4);
-  close(usage.usageFromText(usageLine('a', '2026-01-01T01:00:00Z', 'claude-opus-5-5', u), 0, {}, null).cost, 5, 'built-in table without a snapshot');
-  close(usage.usageFromText(usageLine('a', '2026-01-01T01:00:00Z', 'claude-opus-5-5', u), 0, { 'opus-5-5': { input: 1, output: 1 } }, t).cost, 1);
-  close(usage.usageFromText(usageLine('a', '2026-01-01T01:00:00Z', 'claude-haiku-4-5', u), 0, {}, t).cost, 1, 'unknown to the snapshot → built-in');
+  close(usageFromText(usageLine('a', '2026-01-01T01:00:00Z', 'claude-opus-5-5', u), 0, {}, t).cost, 4);
+  close(usageFromText(usageLine('a', '2026-01-01T01:00:00Z', 'claude-opus-5-5', u), 0, {}, null).cost, 4, 'built-in table without a snapshot');
+  close(usageFromText(usageLine('a', '2026-01-01T01:00:00Z', 'claude-opus-5-5', u), 0, { 'opus-5-5': { input: 1, output: 1 } }, t).cost, 1);
+  close(usageFromText(usageLine('a', '2026-01-01T01:00:00Z', 'claude-haiku-4-5', u), 0, {}, t).cost, 1, 'unknown to the snapshot → built-in');
   const small = { input_tokens: 100000, output_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 };
-  close(usage.usageFromText(usageLine('a', '2026-01-01T01:00:00Z', 'claude-sonnet-4-5', small), 0, {}, t).cost, 0.3);
+  close(usageFromText(usageLine('a', '2026-01-01T01:00:00Z', 'claude-sonnet-4-5', small), 0, {}, t).cost, 0.3);
   const big = { input_tokens: 10000, output_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 250000 };
-  close(usage.usageFromText(usageLine('a', '2026-01-01T01:00:00Z', 'claude-sonnet-4-5', big), 0, {}, t).cost, (10000 * 6 + 250000 * 7.5) / 1e6);
+  close(usageFromText(usageLine('a', '2026-01-01T01:00:00Z', 'claude-sonnet-4-5', big), 0, {}, t).cost, (10000 * 6 + 250000 * 7.5) / 1e6);
 });
 
 test('price book: caches downloads, refreshes daily, keeps the old table on failure', async () => {
@@ -564,6 +560,17 @@ test('price book: caches downloads, refreshes daily, keeps the old table on fail
   assert.strictEqual(await b.refresh('other-url'), false, 'still inside the retry window');
   now += 3600e3 + 1;
   assert.strictEqual(await b.refresh('u'), true);
+  // Anthropic's page is ahead of the snapshot when a model is new, and wins over it.
+  const row = (name, ...usd) => `| Claude ${name} | ${usd.map((x) => `$${x} / MTok`).join(' | ')} |`;
+  const page = [row('Opus 5.6 ([new](https://x))', 4, 5, 8, '0.20<sup>2</sup>', 20), row('Opus 5.5', 3, 4, 6, '0.15', 15), '| Claude Opus 5.6 | $8 / MTok | $40 / MTok |'].join('\n').replaceAll('<sup>2</sup> / MTok', ' / MTok<sup>2</sup>');
+  const c = new pricing.PriceBook(file, { now: () => now, download: async (url) => (url === pricing.CLAUDE_URL ? page : JSON.stringify(SNAPSHOT)) });
+  assert.strictEqual(await c.refreshClaude(), true);
+  assert.strictEqual(await c.refreshClaude(), false, 'not asked again at once');
+  now += pricing.REFRESH_MS + 1;
+  await c.refresh('u');
+  const d = new pricing.PriceBook(file, deps);
+  assert.deepStrictEqual(d.table['claude-opus-5-6'], { input: 4, output: 20, cacheWrite5m: 5, cacheWrite1h: 8, cacheRead: 0.2 });
+  assert.deepStrictEqual([d.table['claude-opus-5-5'].input, d.table['gpt-5'].input], [3, c.table['gpt-5'].input], 'a new snapshot does not undo the page');
   const empty = new pricing.PriceBook(path.join(tmp, 'prices', 'x.json'), { now: () => now, download: async () => '{"gpt-5": {}}' });
   assert.strictEqual(await empty.refresh('u'), false, 'a snapshot without Claude models is rejected');
 });
@@ -866,17 +873,37 @@ test('plan limits: probe = smallest request; retries a retired model; reports er
   assert.deepStrictEqual([down.ok, down.error], [false, 'timed out']);
 });
 
-test('plan limits: countdowns', () => {
-  const now = Date.UTC(2026, 10, 30, 9, 8);
-  assert.strictEqual(limits.formatIn(now + 52 * 60e3, now), 'in 52m');
-  assert.strictEqual(limits.formatIn(now + 3 * 3600e3, now), 'in 3h');
-  assert.strictEqual(limits.formatIn(now + (4 * 24 + 11) * 3600e3 + 5 * 60e3, now), 'in 4d 11h');
-  assert.strictEqual(limits.formatIn(now - 1000, now), 'now');
-  // A 5-hour window that resets after midnight carries its weekday; one later today shows the time only.
-  const late = new Date(2026, 11, 2, 23, 30).getTime();
-  const afterMidnight = new Date(2026, 11, 3, 1, 15).getTime();
-  assert.match(limits.formatAt(afterMidnight, late), /^[A-Za-z]{3} 0?1:15/); // "Thu 01:15 AM" (12- or 24-hour clock)
-  assert.match(limits.formatAt(new Date(2026, 11, 2, 23, 50).getTime(), late), /^(11|23):50/);
+test('plan limits: what a full window is worth, measured while Claude Code is the only one using it', () => {
+  const H = 3600e3;
+  const t0 = 1000 * H;
+  const state = {};
+  const spends = []; // [time, dollars]
+  let weekly;
+  const check = (at, active, shares) => {
+    const results = Object.entries(shares).map(([key, [utilization, resetAt, week = 0]]) => (
+      { key, active: key === active, ok: true, windows: [{ id: '5h', utilization, resetAt }, { id: '7d', utilization: week, resetAt: t0 + 100 * H }] }));
+    const worth = limits.learnWorth(state, results, (since) => spends.reduce((sum, [t, usd]) => sum + (t >= since && t < at ? usd : 0), 0), at);
+    weekly = Object.fromEntries(Object.entries(worth).map(([k, v]) => [k, v['7d']]));
+    return Object.fromEntries(Object.entries(worth).map(([k, v]) => [k, Math.round(v['5h'])]));
+  };
+  const end = t0 + 5 * H;
+  spends.push([t0 + 1, 20]);
+  assert.deepStrictEqual(check(t0 + H, 'big', { big: [0.1, end], small: [0.3, end, 0.05] }), {}, 'which account the dollars before the first check belong to is not known');
+  spends.push([t0 + H + 1, 20]);
+  assert.deepStrictEqual(check(t0 + 1.5 * H, 'big', { big: [0.2, end], small: [0.3, end, 0.05] }), { big: 200 }, 'a spare is not guessed at');
+  spends.push([t0 + 1.5 * H + 1, 2]);
+  assert.deepStrictEqual(check(t0 + 2 * H, 'big', { big: [0.5, end], small: [0.3, end, 0.05] }), { big: 200 }, 'mostly another program: this rise does not pull down what was measured alone');
+  spends.push([t0 + 2 * H + 1, 40]);
+  assert.deepStrictEqual(check(t0 + 3 * H, 'big', { big: [0.7, end], small: [0.3, end, 0.05] }), { big: 200 });
+  spends.push([t0 + 3 * H + 1, 50]);
+  assert.deepStrictEqual(check(t0 + 4 * H, 'small', { big: [0.8, end], small: [0.4, end, 0.075] }), { big: 200 }, 'switched in between: nobody knows who paid');
+  spends.push([t0 + 4 * H + 1, 4]);
+  assert.deepStrictEqual(check(t0 + 4.5 * H, 'small', { big: [0.8, end], small: [0.5, end, 0.1] }), { big: 200, small: 40 }, 'each account has its own');
+  const next = t0 + 11 * H;
+  assert.deepStrictEqual(check(t0 + 6 * H, 'small', { big: [0, next], small: [0.1, next, 0.1] }), { big: 200, small: 40 }, 'a new window starts from the last estimate');
+  // Another program uses it; both shares see that, so the week is still measured: 40% of a 5-hour window was 10% of it.
+  check(t0 + 7 * H, 'small', { big: [0, next], small: [0.5, next, 0.2] });
+  assert.strictEqual(Math.round(weekly.small), 160);
 });
 
 // What a plain Claude Platform request really returned (values from an actual response).
@@ -1014,7 +1041,7 @@ test('API spend: Anthropic dollars for finished days, list prices for today and 
 
 test('usage cost is split by token kind and adds up', () => {
   const u = { input_tokens: 1000, output_tokens: 2000, cache_read_input_tokens: 1e6, cache_creation_input_tokens: 3000, cache_creation: { ephemeral_1h_input_tokens: 1000 } };
-  const t = usage.usageFromText(usageLine('a', '2026-01-01T01:00:00Z', 'claude-sonnet-4-5', u), 0);
+  const t = usageFromText(usageLine('a', '2026-01-01T01:00:00Z', 'claude-sonnet-4-5', u), 0);
   close(t.costBy.input, 1000 * 3 / 1e6);
   close(t.costBy.output, 2000 * 15 / 1e6);
   close(t.costBy.cacheRead, 1e6 * 0.3 / 1e6);

@@ -140,4 +140,4 @@ function reduce(turn, ev, now) {
   }
 }
 
-module.exports = { ASK_TOOLS, ASK_MATCHER, isAutoPromptText, runningBackgroundTasks, reduce };
+module.exports = { ASK_MATCHER, isAutoPromptText, runningBackgroundTasks, reduce };

@@ -2,6 +2,7 @@
 // (5-hour / weekly windows) of the Claude subscription tokens configured in ~/.claude, and this
 // API credit: dollars spent (with an Admin key) against the credit set in usage.apiCredit.
 const vscode = require('vscode');
+const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const util = require('../util');
@@ -9,7 +10,8 @@ const l10n = require('../l10n');
 const limits = require('../core/limits');
 const apiSpend = require('../core/apiSpend');
 const { HISTORY_MS, UsageTracker, dayStart, resolvePrice } = require('../usage');
-const { PriceBook } = require('../pricing');
+const { PriceBook, lookup } = require('../pricing');
+const { readJson, saveJson } = require('../jsonFile');
 const { draw } = require('./usageCard');
 
 const REFRESH_COMMAND = 'claude-terminal.refreshUsage';
@@ -31,6 +33,10 @@ const twoDigits = (x) => Number(x.toPrecision(2)).toLocaleString('en-US');
 const clip = (s, n) => (String(s).length > n ? `${String(s).slice(0, n - 1)}…` : String(s));
 /** A name keeps its end, where TOKEN_WORK and TOKEN_HOME differ. */
 const clipName = (s, n) => (s.length > n ? `${s.slice(0, n - 6)}…${s.slice(-5)}` : s);
+/** Tells accounts apart without keeping the token; `claude /login` renews its token every few hours, so it goes by the organization. */
+const accountKey = (t, { org }) => crypto.createHash('sha256').update((t.source === '.credentials.json' && org) || t.token).digest('hex').slice(0, 12);
+/** Dollars of the models a subscription covers. */
+const claudeCost = (t) => Object.entries(t.byModel).reduce((sum, [m, v]) => sum + (/claude/.test(m) ? v.cost : 0), 0);
 const pct = (u) => `${Math.min(100, Math.max(0, Math.round(u * 100)))}%`;
 /** A limit's state, for its meter and for the status bar item. */
 const levelOf = (w) => (w.status === 'rejected' || w.utilization >= 0.98 ? 'error'
@@ -57,8 +63,12 @@ class UsageStatus {
     this.cfg = cfg;
     this.log = log;
     this.claudeDir = path.dirname(projectsDir);
-    this.tracker = new UsageTracker(projectsDir, (m) => log.warn(`Usage not counted: ${m}`));
+    this.tracker = new UsageTracker(projectsDir, (m) => log.warn(`Usage not counted: ${m}`), path.join(path.dirname(priceCacheFile), 'usage.json'));
+    this.tracker.watch(() => this.markDirty());
     this.prices = new PriceBook(priceCacheFile);
+    /** What `learnWorth` remembers, shared by all VS Code windows. */
+    this.worthFile = path.join(path.dirname(priceCacheFile), 'limits.json');
+    this.unlisted = '';
     this.item = vscode.window.createStatusBarItem('claudeTerminal.usage', vscode.StatusBarAlignment.Right, 998);
     this.item.name = l10n.t('Claude Usage');
     this.item.command = REFRESH_COMMAND;
@@ -76,8 +86,10 @@ class UsageStatus {
     this.apiSpend = null;
     /** The credit start day the spend was counted from (usage.apiCredit `since`), to refetch on a change. */
     this.spendSince = '';
-    /** What each full limit window is worth in dollars (window id -> USD), as last estimated. */
+    /** What the full limit windows are worth in dollars (account key -> window id -> USD), as last estimated. */
     this.worth = {};
+    /** The day's Claude dollars at the last check: what came after it is added to the account in use at once. @type {{day: number, usd: number} | null} */
+    this.atCheck = null;
     this.limitsAt = 0;
     this.limitsBusy = false;
     this.limitsTimer = null;
@@ -105,6 +117,7 @@ class UsageStatus {
       const t = await this.tracker.compute(new Date(), this.cfg('usage.customPricing') || {}, this.priceTable());
       this.day = today;
       this.render(t);
+      this.checkListed(Object.keys(t.byModel));
     } catch (e) {
       this.dirty = true;
       this.log.warn(`Usage calc failed: ${e.message}`);
@@ -121,14 +134,25 @@ class UsageStatus {
     return this.cfg('usage.pricingUrl') ? this.prices.table : null;
   }
 
-  /** Background refresh (at most daily, retried hourly on failure); re-renders when new prices arrive. */
+  /** Background refresh (Claude every 15 minutes, other vendors daily); re-renders when new prices arrive. */
   refreshPrices() {
     const url = String(this.cfg('usage.pricingUrl') || '').trim();
     if (!url || !this.cfg('usage.showCost')) return;
+    this.prices.refreshClaude().then((changed) => {
+      if (changed) { this.log.info("Claude prices updated from Anthropic's pricing page"); this.dirty = true; this.update(true); }
+    }, (e) => this.log.warn(`Anthropic's pricing page could not be read (${e.message}); using the last known prices`));
     this.prices.refresh(url).then((changed) => {
       if (changed) { this.log.info(`Prices updated: ${Object.keys(this.prices.table).length} models (official vendor prices)`); this.dirty = true; this.update(true); }
       else if (this.prices.lastError) this.log.warn(`Price snapshot download failed (${this.prices.lastError}); using ${this.prices.table ? 'cached' : 'built-in'} prices`);
     });
+  }
+
+  /** A Claude model without a published price gets a built-in guess: say so. */
+  checkListed(models) {
+    const table = this.priceTable();
+    const missing = table ? models.filter((m) => /^claude-/.test(m) && !lookup(table, m)).join(', ') : '';
+    if (missing && missing !== this.unlisted) this.log.warn(`No list price yet for ${missing}: using built-in prices`);
+    this.unlisted = missing;
   }
 
   // ── plan limits ──
@@ -174,7 +198,10 @@ class UsageStatus {
       const { since, resetsAt } = this.apiCredit();
       this.spendSince = `${since}|${resetsAt}`;
       [this.limits, this.apiLimits, this.apiSpend] = await Promise.all([
-        Promise.all(all.slice(0, MAX_TOKENS).map(async (t) => ({ name: t.name, active: !!t.active, ...(await limits.probeLimits(t.token)) }))),
+        Promise.all(all.slice(0, MAX_TOKENS).map(async (t) => {
+          const r = await limits.probeLimits(t.token);
+          return { key: accountKey(t, r), name: t.name, active: !!t.active, ...r };
+        })),
         Promise.all(allKeys.slice(0, MAX_TOKENS).map(async (t) => ({ name: t.name, active: !!t.active, ...(await limits.probeApiKey(t.token, { model })) }))),
         adminKey ? apiSpend.fetchSpend(adminKey.token, { priceOf, since, resetsAt }) : null,
       ]);
@@ -190,14 +217,19 @@ class UsageStatus {
     if (this.totals) this.render(this.totals);
   }
 
-  /** Right after a check, so the dollars and the shares are of the same moment. A window too fresh to tell keeps its last estimate. */
+  /** Right after a check, so the dollars and the shares are of the same moment. */
   async estimateWorth(custom) {
-    // With an API key in use, the transcripts' dollars are not the subscription's.
-    if (!this.cfg('usage.showCost') || this.apiLimits.some((r) => r.active)) { this.worth = {}; return; }
+    if (!this.cfg('usage.showCost')) { this.worth = {}; return; }
     if (!this.limits.some((r) => r.ok)) return;
     await this.tracker.refresh(Date.now() - HISTORY_MS);
-    const spent = (since, models) => this.tracker.tally.totals(since, custom, this.priceTable(), models).cost;
-    this.worth = { ...this.worth, ...limits.windowWorth(this.limits, spent) };
+    let state = {};
+    try { state = readJson(this.worthFile); } catch (e) { this.log.warn(`Limit estimates start over: ${e.message}`); }
+    // While an API key is in use it pays, not a subscription.
+    const viaKey = this.apiLimits.some((r) => r.active);
+    const accounts = this.limits.map((r) => ({ ...r, active: r.active && !viaKey }));
+    this.atCheck = { day: dayStart(), usd: claudeCost(this.tracker.tally.totals(dayStart(), custom, this.priceTable())) };
+    this.worth = limits.learnWorth(state, accounts, this.tracker.tally.spending(custom, this.priceTable()));
+    try { saveJson(this.worthFile, state); } catch (e) { this.log.warn(`Limit estimates not saved: ${e.message}`); }
   }
 
   /**
@@ -333,6 +365,8 @@ class UsageStatus {
       .filter(([id]) => this.limits.some((r) => r.ok && r.windows.some((w) => w.id === id)));
     // Otherwise the clock time, with the weekday whenever it is not today: never a time that reads as earlier today.
     const resets = (w) => (!w.resetAt ? '' : w.resetAt - now < 3600 * 1000 ? limits.formatIn(w.resetAt, now) : limits.formatAt(w.resetAt, now));
+    const live = this.atCheck && this.totals && !this.apiLimits.some((r) => r.active);
+    const since = live ? Math.max(0, claudeCost(this.totals) - (this.atCheck.day === this.day ? this.atCheck.usd : 0)) : 0;
     const compact = this.limits.length > 4; // many tokens: one line for each spare, or they outgrow the window
     // The token in use, then the others by headroom (the best one to switch to first), failed ones last.
     const headroom = (r) => (r.active ? -2 : !r.ok ? 2 : (fullest(r.windows)?.utilization ?? 0));
@@ -343,8 +377,8 @@ class UsageStatus {
       const meters = windows.map(([id, label]) => {
         const w = r.windows.find((x) => x.id === id);
         if (!w) return { label };
-        const full = this.worth[id];
-        return { label, used: w.utilization, level: levelOf(w), reset: resets(w), money: full ? `≈$${twoDigits(full * w.utilization)} / $${twoDigits(full)}` : '' };
+        const full = this.worth[r.key]?.[id];
+        return { label, used: w.utilization, level: levelOf(w), reset: resets(w), money: full ? `≈$${twoDigits(full * w.utilization + (r.active && id !== '7d_oi' ? since : 0))} / $${twoDigits(full)}` : '' };
       });
       return { ...item, meters: small ? meters : meters.filter((m) => m.used !== undefined) };
     });
@@ -396,7 +430,7 @@ class UsageStatus {
     const parts = [];
     if (showCost) {
       parts.push(this.priceTable()
-        ? l10n.t('{0} API list prices', new Date(this.prices.fetchedAt).toLocaleDateString(loc, { month: 'numeric', day: 'numeric' }))
+        ? l10n.t('{0} API list prices', limits.formatAt(this.prices.claudeAt || this.prices.fetchedAt))
         : l10n.t('built-in API list prices'));
     }
     if (this.cfg('usage.showLimits') && this.limitsAt) {
@@ -407,6 +441,7 @@ class UsageStatus {
 
   dispose() {
     clearInterval(this.limitsTimer);
+    this.tracker.dispose();
     this.themeListener.dispose();
     this.item.dispose();
   }

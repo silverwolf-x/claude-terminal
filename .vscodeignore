@@ -13,3 +13,5 @@ test/**
 .claude/**
 tmp/**
 decisions.tsv
+src/**
+l10n/bundle.l10n.json

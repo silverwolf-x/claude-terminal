@@ -18,7 +18,7 @@ const { UsageStatus } = require('../src/ui/usageStatus');
 Module._load = load;
 
 const DAY = 864e5;
-const plan = { name: 'CLAUDE_CODE_OAUTH_TOKEN', active: true, ok: true, windows: [
+const plan = { key: 'a', name: 'CLAUDE_CODE_OAUTH_TOKEN', active: true, ok: true, windows: [
   { id: '5h', utilization: 0.5, resetAt: Date.now() + 2 * 3600e3 },
   { id: '7d', utilization: 0.72, resetAt: Date.now() + 3 * DAY },
 ] };
@@ -42,7 +42,7 @@ const line = (s, start) => shown(s).lines.find((l) => l.startsWith(start));
 const spend = (o = {}) => ({ ok: true, spent: 1.64, today: 1.25, estimated: true, unpricedTokens: 0, start: Date.UTC(2026, 11, 17), resetsAt: null, checkedAt: 0, ...o });
 
 test('plan windows and the API credit read alike: share, then dollars used of the full limit', () => {
-  const s = status({ credit: { amount: 5, since: '2026-12-17' }, spend: spend(), worth: { '5h': 262 } });
+  const s = status({ credit: { amount: 5, since: '2026-12-17' }, spend: spend(), worth: { a: { '5h': 262 } } });
   assert.match(line(s, '5 hours'), /^5 hours 50% ≈\$130 \/ \$260 /);
   assert.match(line(s, 'Weekly'), /^Weekly 72% [^$]+$/, 'no estimate, no dollars');
   assert.strictEqual(line(s, 'API_KEY'), 'API_KEY 33% ≈$1.64 / $5.00');

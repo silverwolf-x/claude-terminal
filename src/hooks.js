@@ -188,4 +188,4 @@ function parseHookLine(line) {
   return null;
 }
 
-module.exports = { HOOK_MARKER, HOOK_SPECS, HOOK_EVENTS, findGitBash, hookCommand, hooksStatus, addHooks, removeHooks, parseHookLine, isOurs };
+module.exports = { HOOK_MARKER, HOOK_EVENTS, findGitBash, hookCommand, hooksStatus, addHooks, removeHooks, parseHookLine };

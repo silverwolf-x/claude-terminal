@@ -22,6 +22,19 @@ function readJson(file) {
   return parse(readRaw(file), file);
 }
 
+/** Replaces one of our own cache files in one step, so another window never reads half of it. */
+function saveJson(file, value) {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const tmp = `${file}.${process.pid}.tmp`;
+  try {
+    fs.writeFileSync(tmp, JSON.stringify(value));
+    fs.renameSync(tmp, file);
+  } catch (e) {
+    fs.rmSync(tmp, { force: true });
+    throw e;
+  }
+}
+
 function pruneBackups(file, keep) {
   const dir = path.dirname(file);
   const prefix = path.basename(file) + '.claude-terminal-';
@@ -71,4 +84,4 @@ function updateJsonFileAtomic(file, transform, opts = {}) {
   throw new Error(`${file} kept changing; please try again.`);
 }
 
-module.exports = { readJson, updateJsonFileAtomic };
+module.exports = { readJson, saveJson, updateJsonFileAtomic };

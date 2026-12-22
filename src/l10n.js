@@ -39,4 +39,4 @@ function locale() {
   return language;
 }
 
-module.exports = { t, use, locale, format };
+module.exports = { t, use, locale };

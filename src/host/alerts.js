@@ -253,11 +253,6 @@ class Alerts {
     if (![...this.pending.values()].some((p) => p.kind === 'attention')) clearTimeout(this.repeatTimer);
   }
 
-  /** Forget a session entirely (it left this window's scope). */
-  forget(sid) {
-    this.acknowledge(sid);
-  }
-
   acknowledgeTerminal(t) {
     const sid = this.terminals.infoOf(t)?.sessionId;
     if (sid && this.terminals.forSession(sid) === t) this.acknowledge(sid);
@@ -359,13 +354,13 @@ class Alerts {
     await this.push.sendTest(kind, title);
   }
 
-  /** Cancel every pending timer (held background alerts, claim delays, repeat reminders). */
   /** A short delay (speech after the sound) that stopTimers() cancels. */
   later(fn, ms) {
     const t = setTimeout(() => { this.delays.delete(t); fn(); }, ms);
     this.delays.add(t);
   }
 
+  /** Cancel every pending timer (held background alerts, claim delays, repeat reminders). */
   stopTimers() {
     for (const m of [this.claimTimers, this.holdTimers]) { for (const t of m.values()) clearTimeout(t); m.clear(); }
     for (const t of this.delays) clearTimeout(t);

@@ -5,7 +5,7 @@ description: Run, launch, screenshot or drive the Claude Terminal VS Code extens
 
 Claude Terminal is a VS Code extension, so "running it" means a real VS Code with the extension loaded via
 `--extensionDevelopmentPath`. The agent path is `driver.js`: it starts VS Code with a throwaway profile and a
-CDP port, drives it with Playwright (command palette, typing into the Claude terminal, reading dialogs),
+CDP port, drives it with agent-browser (command palette, typing into the Claude terminal, reading dialogs),
 lists the terminal process tree, takes screenshots, and closes its VS Code again. It never touches your own
 VS Code window or settings. Windows only (it was built and verified there); it uses the real `claude` on PATH.
 
@@ -15,13 +15,8 @@ All paths are relative to the repo root.
 
 - VS Code installed with `code` on PATH (or set `VSCODE_EXE` to `Code.exe`).
 - `claude` on PATH, logged in, and the workspace folder already trusted by Claude (default: this repo).
-- Playwright's client, without touching `package.json`:
-
-```bash
-npm i --no-save playwright-core@1.48.2
-```
-
-No browser download is needed: it attaches to VS Code over CDP.
+- `agent-browser` on PATH (`pnpm add -g agent-browser`). It attaches to VS Code over CDP; no browser download is needed.
+- A build of the extension, which is what VS Code loads: `pnpm run build`.
 
 ## Run (agent path)
 
@@ -47,12 +42,12 @@ Verified results (this commit): `run` asks for PowerShell, cmd and Git Bash; `ex
 
 ## Run (human path)
 
-Open the repo in VS Code and press F5 (Extension Development Host). Use your own eyes; nothing to script.
+Run `pnpm run build`, open the repo in VS Code and press F5 (Extension Development Host). Use your own eyes; nothing to script.
 
 ## Test
 
 ```bash
-npm run check
+pnpm run check
 ```
 
 On this machine the posix hook test always fails (no `/bin/sh` for Node), and "I/O errors never silence
@@ -60,9 +55,9 @@ alerts" fails on some runs, before and after any change. Compare against the pre
 
 ## Gotchas
 
-- **Dialogs are native by default** and invisible to Playwright. The driver's profile sets `window.dialogStyle: custom`; the dialog is then `.monaco-dialog-box`.
+- **Dialogs are native by default** and invisible to agent-browser. The driver's profile sets `window.dialogStyle: custom`; the dialog is then `.monaco-dialog-box`.
 - **Copilot Chat steals focus** at startup, and typed text (`/exit`) lands in the chat. The profile sets `chat.disableAIFeatures`, and `typeLine` refocuses the Claude terminal via "Claude Terminal: Open / Focus Claude" before typing.
-- **F1 is ignored until the window has focus**; `command()` retries F1 and clicks into the window.
+- **The palette shortcut is ignored until the window has focus**; `command()` retries it and clicks into the window. It is Ctrl+Shift+P: agent-browser sends F1 without a key code.
 - **The child-process check lags**: VS Code refreshes it a few seconds after terminal output stops. Wait ~10 s after `/exit` before closing.
 - **After Reload Window, VS Code keeps a revived terminal "busy"** until it is closed, even with no child process left (`plain` proves it's VS Code, not the extension). Don't test "exit then close" after a reload.
 - **Git Bash's `bin\bash.exe` is a launcher** whose only child is `usr\bin\bash.exe`, which VS Code ignores (single child named `bash`). That is why Git Bash keeps the `cmd.exe` launch under fastLaunch.
@@ -73,5 +68,5 @@ alerts" fails on some runs, before and after any change. Compare against the pre
 ## Troubleshooting
 
 - `EPERM ... rm` on start: a previous run's VS Code still holds the profile. The driver kills its own instances on start and exit; if one survives: `Get-CimInstance Win32_Process -Filter "Name='Code.exe'" | ? { $_.CommandLine -like '*claude-terminal-run*' } | % { Stop-Process -Id $_.ProcessId -Force }`.
-- `waitForSelector('.quick-input-widget input')` timeout: the window never got focus or another modal is open. Look at the `-error.png` screenshot.
+- The command palette never opens: the window never got focus or another modal is open. Look at the `-error.png` screenshot.
 - `no CDP on port 9400`: another process holds the port, or VS Code didn't start. Set `CDP_PORT`, or `VSCODE_EXE` to `Code.exe`.

@@ -90,4 +90,4 @@ class KeepAwake {
   dispose() { this.stop('extension stopped'); }
 }
 
-module.exports = { KeepAwake, RELEASE_DELAY_MS };
+module.exports = { KeepAwake };

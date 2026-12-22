@@ -3,9 +3,9 @@
 	"displayName": "Claude Terminal",
 	"publisher": "cjnoname",
 	"description": "%extension.description%",
-	"version": "12.0.24",
+	"version": "12.0.25",
 	"icon": "icon.png",
-	"license": "MIT",
+	"license": "SEE LICENSE IN LICENSE.txt",
 	"repository": {
 		"type": "git",
 		"url": "https://github.com/cjnoname/claude-terminal"
@@ -35,17 +35,16 @@
 	"activationEvents": [
 		"onStartupFinished"
 	],
-	"main": "./src/extension.js",
+	"main": "./dist/extension.js",
 	"l10n": "./l10n",
 	"scripts": {
 		"lint": "eslint .",
 		"test": "node --test test/",
 		"check": "pnpm run lint && pnpm test",
-		"icon": "node scripts/make-icon.js",
+		"build": "rolldown src/extension.js src/uninstall.js --dir dist --format cjs --platform node --external vscode --minify --cleanDir",
 		"l10n:export": "node scripts/l10n-export.js",
-		"package": "pnpm dlx @vscode/vsce package --no-dependencies",
-		"vscode:uninstall": "node ./src/uninstall.js",
-		"test:core": "node --test test/core.test.js"
+		"package": "pnpm run build && pnpm dlx @vscode/vsce package --no-dependencies",
+		"vscode:uninstall": "node ./dist/uninstall.js"
 	},
 	"contributes": {
 		"viewsContainers": {
@@ -686,8 +685,9 @@
 	},
 	"devDependencies": {
 		"@eslint/js": "^10.0.1",
-		"eslint": "^10.13.0",
-		"globals": "^17.13.0"
+		"eslint": "^10.17.0",
+		"globals": "^17.15.0",
+		"rolldown": "^1.5.1"
 	},
-	"packageManager": "pnpm@12.29.0"
+	"packageManager": "pnpm@12.30.1"
 }

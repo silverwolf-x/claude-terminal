@@ -310,7 +310,7 @@ async function loadRecentSessions() {
 }
 
 function forgetSession(sid) {
-  alerts.forget(sid);
+  alerts.acknowledge(sid);
   sessions.delete(sid);
 }
 
@@ -563,7 +563,7 @@ function activate(context) {
     }),
     vscode.window.onDidCloseTerminal((t) => {
       const info = terminals.closed(t);
-      if (info?.sessionId) alerts.forget(info.sessionId); // a held alert must not fire for a closed session
+      if (info?.sessionId) alerts.acknowledge(info.sessionId); // a held alert must not fire for a closed session
       refreshTree();
     }),
     vscode.workspace.onDidChangeConfiguration((e) => {
