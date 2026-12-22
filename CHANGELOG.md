@@ -1,5 +1,8 @@
 # Changelog
 
+## 12.0.22
+- **The API credit renews on the 20th.** `claudeTerminal.usage.apiCredit` now defaults to `{"amount": 100, "refresh": "20"}`: $100 a month, counted from the latest 20th. A credit renewed on one day shows the date it starts over (*resets 12/20*), like the plan windows, instead of "renews on the 20th".
+
 ## 12.0.21
 - **A monthly renewed gift credit, by default:** `claudeTerminal.usage.apiCredit` now defaults to `{"amount": 100, "refresh": "12-20"}`: $100 renewed each month between the 12th and the 20th, counted from the latest 12th, with "renews the 12–20th" in the tooltip. A single day works too (`"refresh": "5"`); `since` and `expires` still describe a one-off credit, and neither still means a plan's monthly credit from the 1st.
 

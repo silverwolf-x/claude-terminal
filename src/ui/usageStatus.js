@@ -399,9 +399,9 @@ class UsageStatus {
     const approx = (usd, est) => `${est ? '≈' : ''}${money(usd)}`;
     const date = (t) => new Date(t).toLocaleDateString(l10n.locale(), { month: 'numeric', day: 'numeric', timeZone: 'UTC' });
     const { amount, expires, refresh } = this.apiCredit();
-    // A renewed credit says when it is renewed (within the range Anthropic gives); a fixed one ends, or
-    // just counts from its grant day; a plan's monthly credit starts over on the 1st.
-    const when = refresh ? (refresh[0] === refresh[1] ? l10n.t('renews on the {0}th', refresh[0]) : l10n.t('renews the {0}–{1}th', refresh[0], refresh[1]))
+    // A credit renewed on one day, or a plan's monthly one, says the date it starts over; one renewed
+    // within a range says the range; a fixed one ends, or just counts from its grant day.
+    const when = refresh && refresh[0] !== refresh[1] ? l10n.t('renews the {0}–{1}th', refresh[0], refresh[1])
       : s.resetsAt ? l10n.t('resets {0}', date(s.resetsAt)) : expires ? l10n.t('expires {0}', date(expires)) : l10n.t('since {0}', date(s.start));
     const unpriced = s.unpricedTokens ? `<br>_${l10n.t('{0} tokens unpriced', util.formatTokens(s.unpricedTokens))}_` : '';
     const today = `${approx(s.today, s.today > 0)}<br>&nbsp;`;

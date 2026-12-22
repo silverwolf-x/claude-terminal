@@ -69,8 +69,9 @@ test('a monthly renewed credit counts from the latest renewal day and labels its
   assert.deepStrictEqual([dec17.since, dec17.resetsAt, dec17.refresh], [Date.UTC(2026, 11, 12), Date.UTC(2027, 0, 12), [12, 20]]);
   const left = rows(tooltip(status({ credit: { amount: 100, refresh: '12-20' }, spend: spend({ resetsAt: dec17.resetsAt, start: dec17.since }) })))[3][2];
   assert.match(left, /<br>renews the 12–20th$/);
-  const single = rows(tooltip(status({ credit: { amount: 100, refresh: '5' }, spend: spend() })))[3][2];
-  assert.match(single, /<br>renews on the 5th$/);
+  // One renewal day: the date it starts over, like a plan window.
+  const single = rows(tooltip(status({ credit: { amount: 100, refresh: '20' }, spend: spend({ resetsAt: Date.UTC(2026, 11, 20), start: Date.UTC(2026, 10, 20) }) })))[3][2];
+  assert.match(single, /<br>resets 12\/20$/);
 });
 
 test('the status bar shows the share of the credit, or the dollars without an amount', () => {
