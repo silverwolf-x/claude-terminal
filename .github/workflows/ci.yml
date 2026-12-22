@@ -19,15 +19,13 @@ jobs:
       - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v7
         with:
-          node-version: 20
+          node-version: lts/*
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm run check
       - run: pnpm run package
-      - name: The packaged bundle passes the end-to-end tests
-        run: node --test test/extension.test.js
+      - run: pnpm run check
         env:
-          EXTENSION_ENTRY: ../dist/extension
+          EXTENSION_ENTRY: ../dist/extension # the end-to-end tests run on the bundle that ships
       - uses: actions/upload-artifact@v7
         with:
           name: vsix

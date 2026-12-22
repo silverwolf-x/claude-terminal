@@ -685,9 +685,9 @@
 	},
 	"devDependencies": {
 		"@eslint/js": "^10.0.1",
-		"eslint": "^10.13.0",
-		"globals": "^17.13.0",
+		"eslint": "^10.17.0",
+		"globals": "^17.15.0",
 		"rolldown": "^1.5.1"
 	},
-	"packageManager": "pnpm@12.29.0"
+	"packageManager": "pnpm@12.30.1"
 }
