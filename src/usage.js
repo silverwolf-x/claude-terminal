@@ -1,7 +1,9 @@
 // Today's token usage across Claude Code transcripts, with an (optional) API-price estimate.
+const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const prices = require('./pricing');
+const { readJson, saveJson } = require('./jsonFile');
 
 /**
  * Built-in fallback: USD per million input / output tokens at public API list prices, and a cache read as a
@@ -45,6 +47,8 @@ function pricer(custom, table) {
 const modelKey = (model) => String(model || 'unknown').replace(/^(?:[a-z]{2,4}\.)?anthropic\./, '').replace(/-v\d+:\d+$/, '');
 const dayStart = (d = new Date()) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
 
+const digest = (bytes) => crypto.createHash('sha1').update(bytes).digest('base64').slice(0, 12);
+
 /** Counts are kept per 5 minutes: fine enough for local midnight in any time zone and for a limit window's start. */
 const SLOT_MS = 5 * 60 * 1000;
 /** The longest span asked about: a weekly limit window. */
@@ -81,13 +85,26 @@ class Tally {
       const key = `${slot}|${model}|${long}`;
       if (!this.buckets.has(key)) this.buckets.set(key, { slot, model, long, n: [0, 0, 0, 0, 0] });
       const bucket = this.buckets.get(key);
-      const msg = id || e.uuid || line;
+      const msg = id || e.uuid || digest(line); // never the line itself: this is saved to disk
       const old = this.seen.get(msg);
       old?.n.forEach((x, i) => { old.bucket.n[i] -= x; });
       n.forEach((x, i) => { bucket.n[i] += x; });
       this.seen.set(msg, { bucket, n });
     }
     return bad;
+  }
+
+  /** Everything counted, as plain data: a message names its bucket by position. */
+  toJSON() {
+    const at = new Map([...this.buckets.values()].map((b, i) => [b, i]));
+    return { buckets: [...this.buckets], seen: [...this.seen].map(([id, { bucket, n }]) => [id, at.get(bucket), n]) };
+  }
+
+  static from({ buckets, seen }) {
+    const tally = new Tally();
+    tally.buckets = new Map(buckets);
+    tally.seen = new Map(seen.map(([id, i, n]) => [id, { bucket: buckets[i][1], n }]));
+    return tally;
   }
 
   /** Forget everything before a time (bounded memory in long-running windows). */
@@ -148,15 +165,28 @@ class Tally {
 }
 
 const MAX_READ_PER_PASS = 32 * 1024 * 1024;
+/** What was counted is saved each time this much more was read: a new window has at most about this much to read again. */
+const SAVE_EVERY = 8 * 1024 * 1024;
+/** This much before the read position tells whether the file is still the one that was read: Claude Code can take lines out again. */
+const MARK_BYTES = 256;
+/** Raise it when Tally counts differently: older files are then ignored and the week is read once more. */
+const CACHE_VERSION = 1;
 
 /** With `watch`, a missed change is found by a full walk at the latest after this. */
 const WALK_MS = 15 * 60 * 1000;
 
 /** A pass reads only what was appended since the last one. It looks at every transcript, or with `watch` only at the changed ones. */
 class UsageTracker {
-  /** @param {(message: string) => void} [warn] told once a day about each transcript that could not be counted */
-  constructor(projectsDir, warn = () => {}) {
+  /**
+   * @param {(message: string) => void} [warn] told once a day about each transcript that could not be counted
+   * @param {string} [cacheFile] keeps the counts and read positions between windows; without it every window reads the week again
+   */
+  constructor(projectsDir, warn = () => {}, cacheFile = '', saveEvery = SAVE_EVERY) {
     this.projectsDir = projectsDir;
+    this.cacheFile = cacheFile;
+    this.saveEvery = saveEvery;
+    /** Bytes read since the last save. */
+    this.unsaved = 0;
     /** Files written to since the last pass (null: not watched). */
     this.changed = null;
     this.walkedAt = 0;
@@ -164,10 +194,29 @@ class UsageTracker {
     this.watcher = null;
     this.warn = warn;
     this.day = 0;
+    /** file -> [bytes read, digest of the last MARK_BYTES of them] */
     this.offsets = new Map();
     this.tally = new Tally();
     this.warned = new Set();
     this.pass = Promise.resolve();
+    if (cacheFile) this._load();
+  }
+
+  _load() {
+    try {
+      const c = readJson(this.cacheFile);
+      if (c.version !== CACHE_VERSION) return;
+      const tally = Tally.from(c.tally);
+      Object.assign(this, { tally, offsets: new Map(c.offsets) });
+    } catch (e) { this._warnOnce(`${this.cacheFile}: ${e.message}`); }
+  }
+
+  /** Positions and counts are of the same moment, so whichever window saves last leaves a file that is right. */
+  _save() {
+    try {
+      saveJson(this.cacheFile, { version: CACHE_VERSION, offsets: [...this.offsets], tally: this.tally });
+      this.unsaved = 0;
+    } catch (e) { this._warnOnce(`${this.cacheFile}: ${e.message}`); } // another window was saving: the next pass tries again
   }
 
   /** From now on look only at files that change. Linux has no recursive watch of its own, so it keeps walking. */
@@ -190,8 +239,11 @@ class UsageTracker {
   }
 
   _failed(file, e) {
-    const message = `${file}: ${e.message}`;
-    if (e.code === 'ENOENT' || this.warned.has(message)) return; // deleted meanwhile, or no projects yet
+    if (e.code !== 'ENOENT') this._warnOnce(`${file}: ${e.message}`); // else deleted meanwhile, or no projects yet
+  }
+
+  _warnOnce(message) {
+    if (this.warned.has(message)) return;
     this.warned.add(message);
     this.warn(message);
   }
@@ -233,11 +285,16 @@ class UsageTracker {
 
   /** Reads only the whole lines appended since the previous pass. */
   async _ingest(file, size, since) {
-    let offset = this.offsets.get(file) || 0;
+    let [offset, mark] = this.offsets.get(file) || [0, ''];
     if (size === offset) return;
-    if (size < offset) offset = 0; // rewritten: messages already counted are not counted again
     const fh = await fs.promises.open(file, 'r');
+    const markAt = async (end) => {
+      const buf = Buffer.alloc(Math.min(end, MARK_BYTES));
+      await fh.read(buf, 0, buf.length, end - buf.length);
+      return digest(buf);
+    };
     try {
+      if (size < offset || (offset && await markAt(offset) !== mark)) offset = 0; // rewritten: messages already counted are not counted again
       while (offset < size) {
         const buf = Buffer.allocUnsafe(Math.min(size - offset, MAX_READ_PER_PASS));
         const { bytesRead } = await fh.read(buf, 0, buf.length, offset);
@@ -247,7 +304,9 @@ class UsageTracker {
         const bad = end ? this.tally.add(buf.subarray(0, end), since) : 1;
         if (bad) this._failed(file, new Error(`${bad} usage line(s) unreadable or too long before byte ${offset + bytesRead}`));
         offset += end || bytesRead;
-        this.offsets.set(file, offset);
+        this.unsaved += bytesRead;
+        mark = await markAt(offset);
+        this.offsets.set(file, [offset, mark]);
       }
     } finally {
       await fh.close();
@@ -260,9 +319,15 @@ class UsageTracker {
       const oldest = now - HISTORY_MS;
       const day = dayStart(new Date(now));
       if (day !== this.day) { this.day = day; this.warned.clear(); this.tally.prune(oldest); }
-      for (const { file, size } of await this._modified(since, now)) {
+      const files = await this._modified(since, now);
+      if (since <= oldest && this.walkedAt === now) { // a walk of the whole span: what it did not find is gone or too old to matter
+        const found = new Set(files.map((f) => f.file));
+        for (const f of this.offsets.keys()) if (!found.has(f)) this.offsets.delete(f);
+      }
+      for (const { file, size } of files) {
         try { await this._ingest(file, size, oldest); } catch (e) { this._failed(file, e); this.walkedAt = 0; }
       }
+      if (this.cacheFile && this.unsaved > this.saveEvery) this._save();
     };
     return (this.pass = this.pass.then(run, run));
   }

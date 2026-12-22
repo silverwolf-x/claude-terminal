@@ -397,6 +397,27 @@ test('usage tracker reads incrementally, counts subagents and teammates once, an
   put(path.join(dir, 's', 'tool-results', 'copy.jsonl'), usageLine('x1', ts(4)));
   assert.strictEqual((await tr.compute(day)).output, 600);
   assert.strictEqual(Math.round(tr.tally.spending({ sonnet: { input: 0, output: 1e6 } })(Date.parse(ts(3)), /claude/)), 400, 'dollars since a time');
+
+  // A new window goes on where the last one stopped: what was read is neither read again nor counted twice.
+  const cache = path.join(tmp, 'state', 'usage.json');
+  const warned = [];
+  const open = () => new usage.UsageTracker(root, (m) => warned.push(m), cache, 0);
+  assert.strictEqual((await open().compute(day)).output, 600);
+  fs.writeFileSync(f, fs.readFileSync(f, 'utf-8').replace(/"m1"/, '"zz"')); // same size: only a second read would see it
+  fs.appendFileSync(f, usageLine('m2', ts(2)) + '\n' + usageLine('m4', ts(5)) + '\n');
+  touch();
+  assert.strictEqual((await open().compute(day)).output, 700, 'only the new message is added');
+  assert.deepStrictEqual(warned, []);
+  // Claude Code took the last line out while no window was open, and the file grew past the old position.
+  const lines = fs.readFileSync(f, 'utf-8').trimEnd().split('\n').slice(0, -1);
+  fs.writeFileSync(f, [...lines, usageLine('m5', ts(5)), usageLine('m6', ts(5)), usageLine('m7', ts(5))].join('\n') + '\n');
+  touch();
+  assert.strictEqual((await open().compute(day)).output, 1100, 'nothing written after the change is missed');
+  assert.deepStrictEqual(warned, []);
+  fs.writeFileSync(cache, '{"version":1,"tal');
+  assert.strictEqual((await open().compute(day)).output, 900, 'a damaged file only costs another full read');
+  assert.match(warned.join(), /usage\.json/, 'and is reported');
+
   fs.utimesSync(f, new Date(2030, 0, 3, 1), new Date(2030, 0, 3, 1));
   assert.strictEqual((await tr.compute(new Date(2030, 0, 3, 9))).output, 0, 'new day starts at zero');
 });

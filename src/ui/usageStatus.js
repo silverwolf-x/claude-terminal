@@ -63,7 +63,7 @@ class UsageStatus {
     this.cfg = cfg;
     this.log = log;
     this.claudeDir = path.dirname(projectsDir);
-    this.tracker = new UsageTracker(projectsDir, (m) => log.warn(`Usage not counted: ${m}`));
+    this.tracker = new UsageTracker(projectsDir, (m) => log.warn(`Usage not counted: ${m}`), path.join(path.dirname(priceCacheFile), 'usage.json'));
     this.tracker.watch(() => this.markDirty());
     this.prices = new PriceBook(priceCacheFile);
     /** What `learnWorth` remembers, shared by all VS Code windows. */
