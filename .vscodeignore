@@ -11,3 +11,5 @@ scripts/**
 test/**
 .agents/**
 .claude/**
+tmp/**
+decisions.tsv
