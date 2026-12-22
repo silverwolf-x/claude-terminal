@@ -1,6 +1,5 @@
-/* global document */
-// Drives a real VS Code (Extension Development Host with this extension) over CDP, runs one
-// scenario, prints PASS/FAIL lines and takes screenshots. Windows only.
+// Drives a real VS Code (Extension Development Host with this extension) over CDP with agent-browser, runs one
+// scenario, prints PASS/FAIL lines and takes screenshots. Windows only. Build first: pnpm run build
 //
 //   node .claude/skills/run-claude-terminal/driver.js <scenario> [shell profile] [extension path]
 //
@@ -15,8 +14,7 @@
 // Env: VSCODE_EXE (default: found from `code` on PATH), RUN_DIR (profiles + screenshots,
 // default %TEMP%\claude-terminal-run), CDP_PORT (default 9400), WORKSPACE (folder to open,
 // default this repo; Claude must already trust it or its trust prompt eats the keystrokes).
-const { chromium } = require('playwright-core');
-const { spawn, execFileSync } = require('child_process');
+const { spawn, execFileSync, execSync } = require('child_process');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -39,53 +37,62 @@ const CODE = findCode();
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const log = (...a) => console.log(`[${tag}]`, ...a);
-let browser, page, n = 0;
+let n = 0;
+
+/** One agent-browser command in this run's own session. Its launcher is a .cmd, so the line goes through cmd: no quotes in arguments. */
+const ab = (...args) => execSync(`agent-browser --session ${tag.replace(/\W/g, '-')} ${args.map((a) => `"${a}"`).join(' ')}`, { encoding: 'utf8', stdio: 'pipe', timeout: 60000 }).trim();
+/** True when it worked. For steps where failing is an answer (no dialog, not ready yet). */
+const tryAb = (...args) => { try { ab(...args); return true; } catch { return false; } };
+/** Evaluates an expression in the VS Code window. */
+const page = (js) => JSON.parse(ab('eval', '-b', Buffer.from(js).toString('base64')));
 
 /** Stops every VS Code process of this run's profile (never your own VS Code). */
 function killInstance() {
   const ps = `Get-CimInstance Win32_Process -Filter "Name='Code.exe'" | Where-Object { $_.CommandLine -and $_.CommandLine.Contains('${ROOT.replace(/'/g, "''")}') } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction Ignore }`;
-  try { execFileSync('powershell', ['-NoProfile', '-Command', ps]); } catch {}
+  try { execFileSync('powershell', ['-NoProfile', '-Command', ps]); } catch (e) { log('could not stop VS Code:', e.message); }
 }
 /** The terminals' root processes and their children, from tree.ps1. */
 function tree() {
   try { return execFileSync('powershell', ['-NoProfile', '-File', path.join(__dirname, 'tree.ps1'), ROOT], { encoding: 'utf8' }).trim(); } catch (e) { return 'tree failed: ' + e.message; }
 }
 async function connect() {
-  for (let i = 0; i < 60 && !browser; i++) { try { browser = await chromium.connectOverCDP(`http://127.0.0.1:${PORT}`); } catch { await sleep(1000); } }
-  if (!browser) throw new Error(`no CDP on port ${PORT}`);
-  for (let i = 0; i < 60; i++) { page = browser.contexts().flatMap((c) => c.pages()).find((p) => p.url().includes('workbench')); if (page) break; await sleep(1000); }
-  await page.waitForSelector('.monaco-workbench', { timeout: 60000 });
+  for (let i = 0; !(tryAb('connect', String(PORT)) && tryAb('wait', '.monaco-workbench')); i++) {
+    if (i === 30) throw new Error(`no CDP on port ${PORT}`);
+    await sleep(1000);
+  }
   await sleep(4000);
 }
-async function reconnect() { try { await browser.close(); } catch {} browser = null; await sleep(3000); await connect(); }
-const shot = (name) => page.screenshot({ path: path.join(SHOTS, `${tag}-${String(++n).padStart(2, '0')}-${name}.png`) }).catch(() => {});
-async function command(title) {
-  await page.bringToFront();
-  for (let i = 0; i < 5; i++) {
-    await page.keyboard.press('F1');
-    if (await page.waitForSelector('.quick-input-widget input', { timeout: 3000 }).then(() => true, () => false)) break;
-    await page.mouse.click(1000, 400);
-  }
-  await page.keyboard.type(title, { delay: 10 });
+async function reconnect() { tryAb('close'); await sleep(3000); await connect(); }
+const shot = (name) => { const f = path.join(SHOTS, `${tag}-${String(++n).padStart(2, '0')}-${name}.png`); if (!tryAb('screenshot', f)) log('no screenshot:', name); };
+async function type(text) {
+  ab('keyboard', 'type', text);
   await sleep(800);
-  await page.keyboard.press('Enter');
+  ab('press', 'Enter');
 }
-async function dialogText(ms) {
-  try { const d = await page.waitForSelector('.monaco-dialog-box', { timeout: ms }); return (await d.innerText()).replace(/\s+/g, ' ').trim(); } catch { return null; }
+async function command(title) {
+  for (let i = 0; i < 5; i++) {
+    ab('press', 'Control+Shift+p'); // not F1: agent-browser sends it without a key code, which VS Code ignores
+    if (tryAb('wait', '.quick-input-widget input', '--timeout', '3000')) break;
+    ab('mouse', 'move', '1000', '400'); ab('mouse', 'down'); ab('mouse', 'up');
+  }
+  await type(title);
 }
-const tabs = () => page.evaluate(() => [...document.querySelectorAll('.tabs-container .tab')].map((t) => t.getAttribute('aria-label')));
+/** The open dialog's text, or null. A window that closed has none. */
+function dialogText(ms) {
+  if (!tryAb('wait', '.monaco-dialog-box', '--timeout', String(ms))) return null;
+  return page("document.querySelector('.monaco-dialog-box').innerText.replace(/\\s+/g, ' ').trim()");
+}
+const tabs = () => page("[...document.querySelectorAll('.tabs-container .tab')].map((t) => t.getAttribute('aria-label'))");
 /** Types a line into the Claude terminal (refocused first: other views steal focus). */
 async function typeLine(text) {
   await command('Claude Terminal: Open / Focus Claude');
   await sleep(1500);
-  await page.keyboard.type(text, { delay: 30 });
-  await sleep(300);
-  await page.keyboard.press('Enter');
+  await type(text);
 }
 async function closeExpect(expectDialog, label) {
   await command('View: Close Window');
-  const t = await dialogText(6000);
-  if (t) await shot('dialog');
+  const t = dialogText(6000);
+  if (t) shot('dialog');
   log((!!t === expectDialog ? 'PASS ' : 'FAIL ') + label + ': ' + (t || 'no dialog'));
 }
 
@@ -97,7 +104,7 @@ async function closeExpect(expectDialog, label) {
   fs.mkdirSync(SHOTS, { recursive: true });
   // No terminal.integrated.confirmOnExit here: it must come from the extension's default.
   fs.writeFileSync(path.join(ROOT, 'user', 'User', 'settings.json'), JSON.stringify({
-    'window.dialogStyle': 'custom', // dialogs in the DOM, not native: Playwright can see them
+    'window.dialogStyle': 'custom', // dialogs in the DOM, not native: agent-browser can see them
     'terminal.integrated.defaultProfile.windows': PROFILE,
     'security.workspace.trust.enabled': false,
     'workbench.startupEditor': 'none',
@@ -114,7 +121,7 @@ async function closeExpect(expectDialog, label) {
 
   if (SCEN === 'plain') {
     await command('Terminal: Create New Terminal'); await sleep(6000);
-    await page.keyboard.type('ping -n 40 127.0.0.1', { delay: 20 }); await page.keyboard.press('Enter'); await sleep(4000);
+    await type('ping -n 40 127.0.0.1'); await sleep(4000);
     log('running:', tree());
     await command('Developer: Reload Window'); await sleep(2000);
     await reconnect(); await sleep(45000);
@@ -126,7 +133,7 @@ async function closeExpect(expectDialog, label) {
   await command('Claude Terminal: Open / Focus Claude');
   await sleep(15000); // Claude's start-up
   log('running:', tree());
-  await shot('running');
+  shot('running');
 
   if (SCEN === 'open') { log(`left open; CDP on port ${PORT}, profile in ${ROOT}`); return; }
   if (SCEN === 'run') await closeExpect(true, 'close while Claude runs');
@@ -134,18 +141,16 @@ async function closeExpect(expectDialog, label) {
     await typeLine('/exit');
     await sleep(12000); // the child-process check refreshes a few seconds after output stops
     log('after /exit:', tree());
-    await shot('after-exit');
+    shot('after-exit');
     await closeExpect(false, 'close after Claude exited');
   } else if (SCEN === 'reload') {
     await command('Developer: Reload Window');
-    const t = await dialogText(4000);
+    const t = dialogText(4000);
     log((t ? 'FAIL ' : 'PASS ') + 'reload while Claude runs: ' + (t || 'no dialog'));
     await reconnect(); await sleep(12000);
-    log('after reload tabs:', JSON.stringify(await tabs()));
+    log('after reload tabs:', JSON.stringify(tabs()));
     log('after reload:', tree());
-    await shot('after-reload');
+    shot('after-reload');
   } else throw new Error('unknown scenario ' + SCEN);
-})().then(() => {
-  if (SCEN !== 'open') setTimeout(() => { killInstance(); process.exit(0); }, 1000);
-  else setTimeout(() => process.exit(0), 500);
-}, (e) => { log('ERROR', e.message); shot('error').finally(() => { killInstance(); process.exit(1); }); });
+})().then(() => (SCEN === 'open' ? 0 : 1000), (e) => { log('ERROR', e.message); shot('error'); process.exitCode = 1; return 0; })
+  .then(sleep).then(() => { tryAb('close'); if (SCEN !== 'open' || process.exitCode) killInstance(); });
