@@ -5,7 +5,7 @@
 	"description": "%extension.description%",
 	"version": "12.0.25",
 	"icon": "icon.png",
-	"license": "MIT",
+	"license": "SEE LICENSE IN LICENSE.txt",
 	"repository": {
 		"type": "git",
 		"url": "https://github.com/cjnoname/claude-terminal"

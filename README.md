@@ -1,5 +1,7 @@
 # Claude Terminal
 
+[![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](https://github.com/the-shop/mitnc/blob/main/LICENSE)
+
 > Not affiliated with, endorsed by, or sponsored by Anthropic. "Claude" is a trademark of Anthropic, PBC.
 
 Run the [Claude Code CLI](https://docs.anthropic.com/en/docs/claude-code/overview) next to your code with one shortcut. Then switch to something else. This extension tells you **when Claude finishes** and, just as important, **when Claude is stuck waiting for your permission**. You get a sound, a desktop notification, or a push to your phone, and one click takes you back to the right session.
@@ -102,4 +104,4 @@ The UI follows VS Code's display language. English is the source; Simplified Chi
 
 ## License
 
-MIT
+[MIT + NO CLAUDE License (MITNC-1.0)](LICENSE.txt): MIT-style terms for everyone except Anthropic, PBC. The parts that come from [cjnoname/claude-terminal](https://github.com/cjnoname/claude-terminal) stay under the MIT license.
