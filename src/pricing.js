@@ -139,10 +139,11 @@ async function download(url) {
 class PriceBook {
   /**
    * @param {string} cacheFile where the reduced table is kept between sessions
-   * @param {{download?: (url: string) => Promise<string>, now?: () => number}} [deps] for tests
+   * @param {{warn?: (message: string) => void, download?: (url: string) => Promise<string>, now?: () => number}} [deps] `warn` is told when the cache file cannot be read or written; the others are for tests
    */
   constructor(cacheFile, deps = {}) {
     this.cacheFile = cacheFile;
+    this.warn = deps.warn || (() => {});
     this.download = deps.download || download;
     this.now = deps.now || Date.now;
     /** @type {Record<string, any> | null} */
@@ -168,13 +169,13 @@ class PriceBook {
       this.claudeAt = Number(c.claudeAt) || 0;
       this.fetchedAt = Number(c.fetchedAt) || 0;
       this.source = String(c.source || '');
-    } catch (e) { this.lastError = e.message; }
+    } catch (e) { this.warn(`Cached prices not read: ${e.message}`); }
   }
 
   _save() {
     try {
       saveJson(this.cacheFile, { fetchedAt: this.fetchedAt, source: this.source, claudeAt: this.claudeAt, claude: this.claude, table: this.table });
-    } catch (e) { this.lastError = `prices not cached: ${e.message}`; }
+    } catch (e) { this.warn(`Prices not cached: ${e.message}`); }
   }
 
   _merge(table) {
