@@ -1,5 +1,11 @@
 # Changelog
 
+## 12.0.26
+- **New windows show usage at once.** Every new window read the last seven days of transcripts again. The counts are now kept in `~/.claude/claude-terminal-state/usage.json`, and a new window reads only what was added since (about 0.05 s instead of 1.2 s with 1 GB of transcripts). The first window after the update still reads the whole week once.
+- **A smaller package that loads faster.** The extension ships as one minified bundle: 15 files instead of 42, and its code loads in about 5 ms instead of 13 ms.
+- **Web requests no longer hang.** A limit, API credit or key check whose answer stalls now times out. A saved price list that cannot be read is no longer ignored silently.
+- **New license:** MITNC-1.0. The parts that come from cjnoname/claude-terminal stay under the MIT license.
+
 ## 12.0.25
 - **Plan limits in dollars are measured, for each account.** The shares of all accounts were added up as if they were on the same plan, and any use outside Claude Code made the result too low. Now each 5% rise of an account's share is one measurement, and those disturbed by other programs, other computers or claude.ai are left out. The dollars used cover all of that use, and between two checks they follow what Claude Code spends.
 - **Next to no work in the background.** On Windows and macOS a refresh reads only the transcripts that changed instead of looking at every one (0.03 ms instead of 15 ms with 3,800 files).
