@@ -234,4 +234,4 @@ class Terminals {
   }
 }
 
-module.exports = { Terminals, ENV_TID, TERMINAL_NAME };
+module.exports = { Terminals };

@@ -41,11 +41,9 @@
 		"lint": "eslint .",
 		"test": "node --test test/",
 		"check": "pnpm run lint && pnpm test",
-		"icon": "node scripts/make-icon.js",
 		"l10n:export": "node scripts/l10n-export.js",
 		"package": "pnpm dlx @vscode/vsce package --no-dependencies",
-		"vscode:uninstall": "node ./src/uninstall.js",
-		"test:core": "node --test test/core.test.js"
+		"vscode:uninstall": "node ./src/uninstall.js"
 	},
 	"contributes": {
 		"viewsContainers": {

@@ -180,4 +180,4 @@ class WinHelper {
   }
 }
 
-module.exports = { WinHelper, IDLE_MS, REPLY_TIMEOUT_MS };
+module.exports = { WinHelper };

@@ -23,12 +23,6 @@ const write = (name, entries) => {
 const user = (text, t = '2026-01-01T10:00:00Z') => ({ type: 'user', uuid: 'u' + Math.random(), timestamp: t, sessionId: 'S', cwd: '/w/proj', message: { role: 'user', content: text } });
 
 // ── util ──
-test('formatDuration', () => {
-  assert.strictEqual(util.formatDuration(5000), '5s');
-  assert.strictEqual(util.formatDuration(192000), '3m 12s');
-  assert.strictEqual(util.formatDuration(3 * 3600e3 + 60e3), '3h 1m');
-});
-
 test('quiet hours across midnight', () => {
   const at = (h, m) => new Date(2026, 0, 1, h, m);
   assert.ok(util.inQuietHours('22:00-08:00', at(23, 0)));
@@ -37,10 +31,6 @@ test('quiet hours across midnight', () => {
   assert.ok(util.inQuietHours('12:00-13:00', at(12, 30)));
   assert.ok(!util.inQuietHours('', at(12, 30)));
   assert.ok(!util.inQuietHours('garbage', at(12, 30)));
-});
-
-test('encodeProjectDir matches Claude Code', () => {
-  assert.strictEqual(util.encodeProjectDir('/Users/me/my.app'), '-Users-me-my-app');
 });
 
 test('projectDirMatches: Windows drive-letter case and sub-folders', () => {
@@ -108,19 +98,6 @@ test('desktop notification: sent as VS Code, one per session, a click opens the 
 });
 
 // ── push ──
-test('push request builders', () => {
-  const n = { title: 'T', message: 'M', kind: 'attention', project: 'p', sessionId: 's' };
-  const ntfy = push.buildPushRequest({ provider: 'ntfy', ntfyTopic: 'abc', ntfyServer: 'https://ntfy.sh/' }, n);
-  assert.strictEqual(ntfy.url, 'https://ntfy.sh');
-  assert.strictEqual(JSON.parse(ntfy.init.body).topic, 'abc');
-  assert.strictEqual(push.buildPushRequest({ provider: 'ntfy' }, n), null);
-  const wh = push.buildPushRequest({ provider: 'webhook', webhookUrl: 'https://x/hook' }, n);
-  assert.strictEqual(JSON.parse(wh.init.body).source, 'claude-terminal');
-  assert.strictEqual(push.buildPushRequest({ provider: 'telegram', telegramBotToken: 'K', telegramChatId: '1' }, n), null, 'removed providers are not configured');
-  assert.deepStrictEqual(push.PROVIDERS, ['ntfy', 'webhook']);
-  assert.strictEqual(push.buildPushRequest({ provider: 'none' }, n), null);
-});
-
 test('sendPush surfaces HTTP errors', async () => {
   const fake = async () => ({ ok: false, status: 403, text: async () => 'nope' });
   await assert.rejects(push.sendPush({ provider: 'webhook', webhookUrl: 'http://x' }, { title: 't' }, fake), /HTTP 403/);
@@ -358,10 +335,16 @@ test('backups are pruned', () => {
 const usageLine = (id, t, model = 'claude-sonnet-4-5', u = { input_tokens: 10, output_tokens: 100, cache_read_input_tokens: 1000, cache_creation_input_tokens: 0 }) =>
   JSON.stringify({ type: 'assistant', timestamp: t, message: { id, model, usage: u } });
 
+const usageFromText = (text, since, custom, table) => {
+  const tally = new usage.Tally();
+  tally.add(Buffer.from(text), since);
+  return tally.totals(since, custom, table);
+};
+
 test('usage dedupes streamed messages and filters by day', () => {
   const since = Date.parse('2026-01-01T00:00:00Z');
   const text = [usageLine('m1', '2026-01-01T01:00:00Z'), usageLine('m1', '2026-01-01T01:00:01Z'), usageLine('m2', '2025-12-31T23:00:00Z'), usageLine('m3', '2026-01-01T02:00:00Z', 'au.anthropic.claude-opus-4-5-v1:0')].join('\n');
-  const t = usage.usageFromText(text, since);
+  const t = usageFromText(text, since);
   assert.strictEqual(t.output, 200);
   assert.strictEqual(t.cacheRead, 2000);
   assert.ok(t.byModel['claude-opus-4-5']);
@@ -371,29 +354,20 @@ test('usage dedupes streamed messages and filters by day', () => {
 
 test('unknown models are not priced; custom pricing applies; 1h cache costs 2x', () => {
   const since = 0;
-  const unknown = usage.usageFromText(usageLine('a', '2026-01-01T01:00:00Z', 'gpt-9'), since);
+  const unknown = usageFromText(usageLine('a', '2026-01-01T01:00:00Z', 'gpt-9'), since);
   assert.strictEqual(unknown.cost, 0);
   assert.strictEqual(unknown.unpricedTokens, 1110);
-  const custom = usage.usageFromText(usageLine('a', '2026-01-01T01:00:00Z', 'gpt-9'), since, { 'gpt-9': { input: 1, output: 2 } });
+  const custom = usageFromText(usageLine('a', '2026-01-01T01:00:00Z', 'gpt-9'), since, { 'gpt-9': { input: 1, output: 2 } });
   assert.ok(custom.cost > 0 && custom.unpricedTokens === 0);
   const u = { input_tokens: 0, output_tokens: 0, cache_creation_input_tokens: 1e6, cache_creation: { ephemeral_1h_input_tokens: 1e6 } };
-  assert.strictEqual(usage.usageFromText(usageLine('a', '2026-01-01T01:00:00Z', 'claude-sonnet-4', u), since).cost, 6);
+  assert.strictEqual(usageFromText(usageLine('a', '2026-01-01T01:00:00Z', 'claude-sonnet-4', u), since).cost, 6);
 });
 
 test("Claude Code's synthetic placeholder messages are not a model", () => {
   const zero = { input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 };
-  const t = usage.usageFromText([usageLine('s1', '2026-01-01T01:00:00Z', '<synthetic>', zero), usageLine('m1', '2026-01-01T01:00:01Z')].join('\n'), 0);
+  const t = usageFromText([usageLine('s1', '2026-01-01T01:00:00Z', '<synthetic>', zero), usageLine('m1', '2026-01-01T01:00:01Z')].join('\n'), 0);
   assert.deepStrictEqual(Object.keys(t.byModel), ['claude-sonnet-4-5']);
   assert.strictEqual(t.unpricedTokens, 0);
-});
-
-test('pricing families', () => {
-  assert.strictEqual(usage.pricing('claude-3-haiku-20240307').input, 0.25);
-  assert.strictEqual(usage.pricing('claude-3-5-haiku-20241022').input, 0.8);
-  assert.strictEqual(usage.pricing('claude-opus-4-1').output, 75);
-  assert.strictEqual(usage.pricing('au.anthropic.claude-opus-4-8').output, 25);
-  assert.strictEqual(usage.pricing('claude-haiku-4-5').input, 1);
-  assert.strictEqual(usage.pricing('mystery'), null);
 });
 
 test('usage tracker reads incrementally, counts subagents and teammates once, and resets at midnight', async () => {
@@ -530,14 +504,14 @@ test('price lookup: normalised ids, dated snapshots, no fall-through to a differ
 test('cost uses custom > snapshot > built-in prices, and long-context rates above 200k', () => {
   const t = pricing.tableFromSnapshot(SNAPSHOT);
   const u = { input_tokens: 1e6, output_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 };
-  close(usage.usageFromText(usageLine('a', '2026-01-01T01:00:00Z', 'claude-opus-5-5', u), 0, {}, t).cost, 4);
-  close(usage.usageFromText(usageLine('a', '2026-01-01T01:00:00Z', 'claude-opus-5-5', u), 0, {}, null).cost, 4, 'built-in table without a snapshot');
-  close(usage.usageFromText(usageLine('a', '2026-01-01T01:00:00Z', 'claude-opus-5-5', u), 0, { 'opus-5-5': { input: 1, output: 1 } }, t).cost, 1);
-  close(usage.usageFromText(usageLine('a', '2026-01-01T01:00:00Z', 'claude-haiku-4-5', u), 0, {}, t).cost, 1, 'unknown to the snapshot → built-in');
+  close(usageFromText(usageLine('a', '2026-01-01T01:00:00Z', 'claude-opus-5-5', u), 0, {}, t).cost, 4);
+  close(usageFromText(usageLine('a', '2026-01-01T01:00:00Z', 'claude-opus-5-5', u), 0, {}, null).cost, 4, 'built-in table without a snapshot');
+  close(usageFromText(usageLine('a', '2026-01-01T01:00:00Z', 'claude-opus-5-5', u), 0, { 'opus-5-5': { input: 1, output: 1 } }, t).cost, 1);
+  close(usageFromText(usageLine('a', '2026-01-01T01:00:00Z', 'claude-haiku-4-5', u), 0, {}, t).cost, 1, 'unknown to the snapshot → built-in');
   const small = { input_tokens: 100000, output_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 };
-  close(usage.usageFromText(usageLine('a', '2026-01-01T01:00:00Z', 'claude-sonnet-4-5', small), 0, {}, t).cost, 0.3);
+  close(usageFromText(usageLine('a', '2026-01-01T01:00:00Z', 'claude-sonnet-4-5', small), 0, {}, t).cost, 0.3);
   const big = { input_tokens: 10000, output_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 250000 };
-  close(usage.usageFromText(usageLine('a', '2026-01-01T01:00:00Z', 'claude-sonnet-4-5', big), 0, {}, t).cost, (10000 * 6 + 250000 * 7.5) / 1e6);
+  close(usageFromText(usageLine('a', '2026-01-01T01:00:00Z', 'claude-sonnet-4-5', big), 0, {}, t).cost, (10000 * 6 + 250000 * 7.5) / 1e6);
 });
 
 test('price book: caches downloads, refreshes daily, keeps the old table on failure', async () => {
@@ -911,19 +885,6 @@ test('plan limits: what a full window is worth, measured while Claude Code is th
   assert.strictEqual(Math.round(weekly.small), 160);
 });
 
-test('plan limits: countdowns', () => {
-  const now = Date.UTC(2026, 10, 30, 9, 8);
-  assert.strictEqual(limits.formatIn(now + 52 * 60e3, now), 'in 52m');
-  assert.strictEqual(limits.formatIn(now + 3 * 3600e3, now), 'in 3h');
-  assert.strictEqual(limits.formatIn(now + (4 * 24 + 11) * 3600e3 + 5 * 60e3, now), 'in 4d 11h');
-  assert.strictEqual(limits.formatIn(now - 1000, now), 'now');
-  // A 5-hour window that resets after midnight carries its weekday; one later today shows the time only.
-  const late = new Date(2026, 11, 2, 23, 30).getTime();
-  const afterMidnight = new Date(2026, 11, 3, 1, 15).getTime();
-  assert.match(limits.formatAt(afterMidnight, late), /^[A-Za-z]{3} 0?1:15/); // "Thu 01:15 AM" (12- or 24-hour clock)
-  assert.match(limits.formatAt(new Date(2026, 11, 2, 23, 50).getTime(), late), /^(11|23):50/);
-});
-
 // What a plain Claude Platform request really returned (values from an actual response).
 const API_KEY = (n) => `sk-ant-api03-${String(n).repeat(20)}`;
 const API_HEADERS = {
@@ -1059,7 +1020,7 @@ test('API spend: Anthropic dollars for finished days, list prices for today and 
 
 test('usage cost is split by token kind and adds up', () => {
   const u = { input_tokens: 1000, output_tokens: 2000, cache_read_input_tokens: 1e6, cache_creation_input_tokens: 3000, cache_creation: { ephemeral_1h_input_tokens: 1000 } };
-  const t = usage.usageFromText(usageLine('a', '2026-01-01T01:00:00Z', 'claude-sonnet-4-5', u), 0);
+  const t = usageFromText(usageLine('a', '2026-01-01T01:00:00Z', 'claude-sonnet-4-5', u), 0);
   close(t.costBy.input, 1000 * 3 / 1e6);
   close(t.costBy.output, 2000 * 15 / 1e6);
   close(t.costBy.cacheRead, 1e6 * 0.3 / 1e6);

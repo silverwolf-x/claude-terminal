@@ -89,4 +89,4 @@ function parseReply(line) {
   return null;
 }
 
-module.exports = { SCRIPT, ES_AWAKE, ES_CONTINUOUS, command, encode, parseReply };
+module.exports = { SCRIPT, ES_CONTINUOUS, command, encode, parseReply };

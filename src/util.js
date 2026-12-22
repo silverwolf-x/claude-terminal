@@ -174,6 +174,6 @@ function gitBashSpec({ shell, env, exists }) {
 
 module.exports = {
   summarize, formatDuration, formatTokens, formatRelative,
-  parseQuietHours, inQuietHours, encodeProjectDir, projectDirMatches, realPath, normalizePath, isPathInside,
+  inQuietHours, encodeProjectDir, projectDirMatches, normalizePath, isPathInside,
   fastLaunchSpec, gitBashSpec, onWindowsPath,
 };

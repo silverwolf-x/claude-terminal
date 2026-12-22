@@ -15,12 +15,6 @@ const BUILT_IN = [
 ];
 const withCache = (input, output, read = 0.1) => ({ input, output, cacheWrite5m: input * 1.25, cacheWrite1h: input * 2, cacheRead: input * read });
 
-/** Built-in price of a model, or null when we don't know it. */
-function pricing(model) {
-  const hit = BUILT_IN.find(([re]) => re.test(String(model || '').toLowerCase()));
-  return hit ? withCache(...hit.slice(1)) : null;
-}
-
 /**
  * Price for a model: customPricing (substring match) > live snapshot table > built-in table.
  * @param {Record<string, {input: number, output: number}>} [custom]
@@ -29,7 +23,9 @@ function pricing(model) {
 function resolvePrice(model, custom, table) {
   const m = String(model || '').toLowerCase();
   const own = Object.entries(custom || {}).find(([k, v]) => k && m.includes(k.toLowerCase()) && Number.isFinite(v?.input) && Number.isFinite(v?.output));
-  return own ? withCache(own[1].input, own[1].output) : prices.lookup(table, model) || pricing(model);
+  if (own) return withCache(own[1].input, own[1].output);
+  const builtIn = BUILT_IN.find(([re]) => re.test(m));
+  return prices.lookup(table, model) || (builtIn ? withCache(...builtIn.slice(1)) : null);
 }
 
 /** Dollars by token kind, or null for a model without a price. A price is looked up once a model. */
@@ -149,12 +145,6 @@ class Tally {
       return sums.at(-1) - sums[low];
     };
   }
-}
-
-function usageFromText(text, since, custom, table) {
-  const tally = new Tally();
-  tally.add(Buffer.from(text), since);
-  return tally.totals(since, custom, table);
 }
 
 const MAX_READ_PER_PASS = 32 * 1024 * 1024;
@@ -284,4 +274,4 @@ class UsageTracker {
   }
 }
 
-module.exports = { HISTORY_MS, UsageTracker, usageFromText, pricing, resolvePrice, dayStart };
+module.exports = { HISTORY_MS, Tally, UsageTracker, resolvePrice, dayStart };

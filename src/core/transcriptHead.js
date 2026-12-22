@@ -97,4 +97,4 @@ function describe(entries) {
   return r;
 }
 
-module.exports = { HEAD_BYTES, readHead, readHeadSync, describe, isHumanPrompt, parseLines };
+module.exports = { readHead, readHeadSync, describe };
