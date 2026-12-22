@@ -11,6 +11,7 @@ const limits = require('../core/limits');
 const apiSpend = require('../core/apiSpend');
 const { HISTORY_MS, UsageTracker, dayStart, resolvePrice } = require('../usage');
 const { PriceBook, lookup } = require('../pricing');
+const { readJson, saveJson } = require('../jsonFile');
 const { draw } = require('./usageCard');
 
 const REFRESH_COMMAND = 'claude-terminal.refreshUsage';
@@ -222,19 +223,13 @@ class UsageStatus {
     if (!this.limits.some((r) => r.ok)) return;
     await this.tracker.refresh(Date.now() - HISTORY_MS);
     let state = {};
-    try { state = JSON.parse(await fs.promises.readFile(this.worthFile, 'utf-8')); } catch (e) {
-      if (e.code !== 'ENOENT') this.log.warn(`Limit estimates start over: ${e.message}`);
-    }
+    try { state = readJson(this.worthFile); } catch (e) { this.log.warn(`Limit estimates start over: ${e.message}`); }
     // While an API key is in use it pays, not a subscription.
     const viaKey = this.apiLimits.some((r) => r.active);
     const accounts = this.limits.map((r) => ({ ...r, active: r.active && !viaKey }));
     this.atCheck = { day: dayStart(), usd: claudeCost(this.tracker.tally.totals(dayStart(), custom, this.priceTable())) };
     this.worth = limits.learnWorth(state, accounts, this.tracker.tally.spending(custom, this.priceTable()));
-    const tmp = `${this.worthFile}.${process.pid}.tmp`;
-    try {
-      await fs.promises.writeFile(tmp, JSON.stringify(state));
-      await fs.promises.rename(tmp, this.worthFile);
-    } catch (e) { this.log.warn(`Limit estimates not saved: ${e.message}`); }
+    try { saveJson(this.worthFile, state); } catch (e) { this.log.warn(`Limit estimates not saved: ${e.message}`); }
   }
 
   /**

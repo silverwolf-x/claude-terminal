@@ -5,17 +5,14 @@
 // (Bedrock, Azure, OpenRouter, …) are ignored, so a model always gets its maker's list price.
 // The snapshot is large (6 MB) and is downloaded at most once per REFRESH_MS. Both are cached on disk; when the network
 // is unavailable the cached copy (or, before the first download, the built-in table) is used.
-const fs = require('fs');
-const path = require('path');
-const https = require('https');
+const { request } = require('./core/http');
+const { readJson, saveJson } = require('./jsonFile');
 
-const DEFAULT_URL = 'https://raw.githubusercontent.com/BerriAI/litellm/main/model_prices_and_context_window.json';
 /** The Markdown form of the page people read: 41 KB. */
 const CLAUDE_URL = 'https://platform.claude.com/docs/en/about-claude/pricing.md';
 const CLAUDE_MS = 15 * 60 * 1000;
 const REFRESH_MS = 24 * 60 * 60 * 1000;
 const RETRY_MS = 60 * 60 * 1000;
-const MAX_BYTES = 32 * 1024 * 1024;
 /** Long-context rates (`long`) apply when a request's prompt, cache included, exceeds this. */
 const longOver = (model) => (/haiku-5/.test(model) ? 100000 : 200000);
 
@@ -132,29 +129,11 @@ function lookup(table, model) {
   return null;
 }
 
-function download(url, timeoutMs = 30000, hops = 5) {
-  return new Promise((resolve, reject) => {
-    const req = https.get(url, { headers: { 'User-Agent': 'claude-terminal-vscode', Accept: 'application/json' }, timeout: timeoutMs }, (res) => {
-      if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
-        res.resume();
-        if (hops <= 0) { reject(new Error('too many redirects')); return; }
-        resolve(download(new URL(res.headers.location, url).toString(), timeoutMs, hops - 1));
-        return;
-      }
-      if (res.statusCode !== 200) { res.resume(); reject(new Error(`HTTP ${res.statusCode}`)); return; }
-      const chunks = [];
-      let n = 0;
-      res.on('data', (c) => {
-        n += c.length;
-        if (n > MAX_BYTES) { req.destroy(new Error('pricing snapshot too large')); return; }
-        chunks.push(c);
-      });
-      res.on('end', () => resolve(Buffer.concat(chunks).toString('utf-8')));
-      res.on('error', reject);
-    });
-    req.on('timeout', () => req.destroy(new Error('timeout')));
-    req.on('error', reject);
-  });
+async function download(url) {
+  const { status, body, broken } = await request(url, { headers: { 'User-Agent': 'claude-terminal-vscode' } }, { timeoutMs: 120000 });
+  if (status !== 200) throw new Error(`HTTP ${status}`);
+  if (broken) throw broken;
+  return body;
 }
 
 class PriceBook {
@@ -182,23 +161,19 @@ class PriceBook {
 
   _loadCache() {
     try {
-      const c = JSON.parse(fs.readFileSync(this.cacheFile, 'utf-8'));
-      if (c && c.table && Object.keys(c.table).length) {
-        this.table = c.table;
-        this.claude = c.claude || {};
-        this.claudeAt = Number(c.claudeAt) || 0;
-        this.fetchedAt = Number(c.fetchedAt) || 0;
-        this.source = String(c.source || '');
-      }
-    } catch {}
+      const c = readJson(this.cacheFile);
+      if (!Object.keys(c.table || {}).length) return;
+      this.table = c.table;
+      this.claude = c.claude || {};
+      this.claudeAt = Number(c.claudeAt) || 0;
+      this.fetchedAt = Number(c.fetchedAt) || 0;
+      this.source = String(c.source || '');
+    } catch (e) { this.lastError = e.message; }
   }
 
   _save() {
     try {
-      fs.mkdirSync(path.dirname(this.cacheFile), { recursive: true });
-      const tmp = `${this.cacheFile}.${process.pid}.tmp`;
-      fs.writeFileSync(tmp, JSON.stringify({ fetchedAt: this.fetchedAt, source: this.source, claudeAt: this.claudeAt, claude: this.claude, table: this.table }));
-      fs.renameSync(tmp, this.cacheFile);
+      saveJson(this.cacheFile, { fetchedAt: this.fetchedAt, source: this.source, claudeAt: this.claudeAt, claude: this.claude, table: this.table });
     } catch (e) { this.lastError = `prices not cached: ${e.message}`; }
   }
 
@@ -251,4 +226,4 @@ class PriceBook {
   }
 }
 
-module.exports = { DEFAULT_URL, CLAUDE_URL, REFRESH_MS, longOver, normalizeModel, tableFromSnapshot, tableFromPage, lookup, PriceBook };
+module.exports = { CLAUDE_URL, REFRESH_MS, longOver, normalizeModel, tableFromSnapshot, lookup, PriceBook };

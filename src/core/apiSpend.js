@@ -8,28 +8,20 @@
 // The key is only ever sent to api.anthropic.com and never logged.
 
 const l10n = require('../l10n');
+const { request, refusal } = require('./http');
+const { findSecrets } = require('./limits');
 
 const BASE = 'https://api.anthropic.com/v1/organizations';
-const ADMIN_PREFIX = 'sk-ant-admin';
-const ADMIN_ENV = 'ANTHROPIC_ADMIN_KEY';
 const DAY = 24 * 3600 * 1000;
 /** Each report is paged (31 days a page): enough for a credit granted two years ago. */
 const MAX_PAGES = 24;
 /** Server-side web search is billed per request: $10 per 1,000. */
 const WEB_SEARCH_USD = 0.01;
 
-/**
- * The Admin key: settings.json `env.ANTHROPIC_ADMIN_KEY`, the process environment, else any other
- * `sk-ant-admin…` value in settings.json `env`.
- * @returns {{name: string, token: string} | null}
- */
-function findAdminKey({ settings, env } = {}) {
-  const se = settings?.env && typeof settings.env === 'object' ? settings.env : {};
-  const ok = (v) => typeof v === 'string' && v.startsWith(ADMIN_PREFIX);
-  if (ok(se[ADMIN_ENV])) return { name: ADMIN_ENV, token: se[ADMIN_ENV] };
-  if (ok(env?.[ADMIN_ENV])) return { name: ADMIN_ENV, token: env[ADMIN_ENV] };
-  const other = Object.entries(se).find(([, v]) => ok(v));
-  return other ? { name: other[0], token: other[1] } : null;
+/** The Admin key: `ANTHROPIC_ADMIN_KEY` in settings.json `env` or the environment, else any other in settings.json. */
+function findAdminKey(where) {
+  const [key] = findSecrets('sk-ant-admin', 'ANTHROPIC_ADMIN_KEY', where);
+  return key ? { name: key.name, token: key.token } : null;
 }
 
 const utcDay = (t) => Math.floor(t / DAY) * DAY;
@@ -74,37 +66,19 @@ function usageCostByDay(buckets, priceOf) {
   return { byDay, unpricedByDay };
 }
 
-function errorText(status, body) {
-  let msg = '';
-  try { msg = JSON.parse(body)?.error?.message || ''; } catch {}
-  const what = status === 401 ? l10n.t('Admin key invalid') : status === 403 ? l10n.t('not allowed') : `HTTP ${status}`;
-  return msg ? `${what}: ${msg.slice(0, 120)}` : what;
-}
-
-/** Every bucket of one report, following `next_page`. Throws `{message}` with a readable reason. */
-async function readReport(path, params, key, { fetchImpl, timeoutMs }) {
+/** Every bucket of one report, following `next_page`. Throws a readable reason. */
+async function readReport(path, params, key, io) {
   const buckets = [];
-  let page = null;
+  const q = new URLSearchParams(params);
   for (let i = 0; i < MAX_PAGES; i++) {
-    const q = new URLSearchParams(params);
-    if (page) q.set('page', page);
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), timeoutMs);
-    let res;
-    try {
-      res = await fetchImpl(`${BASE}/${path}?${q}`, { signal: ctrl.signal, headers: { 'x-api-key': key, 'anthropic-version': '2023-06-01' } });
-    } catch (e) {
-      throw new Error(e.name === 'AbortError' ? l10n.t('timed out') : l10n.t('network error: {0}', e.message), { cause: e });
-    } finally {
-      clearTimeout(timer);
-    }
-    const body = await res.text().catch(() => '');
-    if (res.status !== 200) throw new Error(errorText(res.status, body));
+    const res = await request(`${BASE}/${path}?${q}`, { headers: { 'x-api-key': key, 'anthropic-version': '2023-06-01' } }, io);
+    if (res.status !== 200) throw new Error(refusal(res, l10n.t('Admin key invalid')));
+    if (res.broken) throw res.broken;
     let json;
-    try { json = JSON.parse(body); } catch (e) { throw new Error(l10n.t('unreadable answer'), { cause: e }); }
+    try { json = JSON.parse(res.body); } catch (e) { throw new Error(l10n.t('unreadable answer'), { cause: e }); }
     buckets.push(...(json.data || []));
     if (!json.has_more || !json.next_page) break;
-    page = json.next_page;
+    q.set('page', json.next_page);
   }
   return buckets;
 }
@@ -118,7 +92,7 @@ async function readReport(path, params, key, { fetchImpl, timeoutMs }) {
  *   start: number, resetsAt: number | null, checkedAt: number} | {ok: false, error: string, checkedAt: number}>}
  *   resetsAt: when the window starts over; null for spend counted from a fixed day
  */
-async function fetchSpend(key, { priceOf, since = null, resetsAt = null, now = Date.now, fetchImpl = globalThis.fetch, timeoutMs = 20000 } = {}) {
+async function fetchSpend(key, { priceOf, since = null, resetsAt = null, now = Date.now, fetchImpl, timeoutMs = 20000 } = {}) {
   const t = now();
   const today = utcDay(t);
   const start = Number.isFinite(since) ? Math.min(utcDay(since), today) : monthStart(t);
@@ -156,4 +130,4 @@ async function fetchSpend(key, { priceOf, since = null, resetsAt = null, now = D
   }
 }
 
-module.exports = { ADMIN_ENV, findAdminKey, costByDay, usageCostByDay, fetchSpend };
+module.exports = { findAdminKey, costByDay, usageCostByDay, fetchSpend };
