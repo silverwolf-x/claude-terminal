@@ -118,7 +118,7 @@ globalThis.fetch = async (url, init) => { calls.fetch.push({ url, body: JSON.par
 const origLoad = Module._load;
 Module._load = function (req, ...rest) { return req === 'vscode' ? vscode : origLoad.call(this, req, ...rest); };
 
-const ext = require('../src/extension');
+const ext = require(process.env.EXTENSION_ENTRY || '../src/extension'); // CI also points it at the bundle that ships
 const hooks = require('../src/hooks');
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 let n = 0;

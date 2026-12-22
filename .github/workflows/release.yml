@@ -28,7 +28,11 @@ jobs:
           fi
       - run: pnpm install --frozen-lockfile
       - run: pnpm run check
-      - run: pnpm dlx @vscode/vsce package --no-dependencies
+      - run: pnpm run package
+      - name: The packaged bundle passes the end-to-end tests
+        run: node --test test/extension.test.js
+        env:
+          EXTENSION_ENTRY: ../dist/extension
       - name: Release notes from CHANGELOG.md
         run: |
           v=$(node -p "require('./package.json').version")

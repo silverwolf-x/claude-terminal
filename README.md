@@ -76,8 +76,9 @@ Credentials are stored in VS Code's secure storage, not in `settings.json`. By d
 ## Development
 
 ```bash
-npm ci
-npm run check   # lint + tests
+pnpm install
+pnpm run check     # lint + tests
+pnpm run package   # bundle into dist/ and build the .vsix
 ```
 
 To release, set the new version in `package.json`, put the notes under a `## <version>` heading in `CHANGELOG.md`, then push a matching tag:
@@ -93,10 +94,10 @@ The Release workflow checks that the tag matches `package.json`, runs the full t
 The UI follows VS Code's display language. English is the source; Simplified Chinese ships with the extension.
 
 - **Settings, commands and views:** the English text is in `package.nls.json`, and each translation is in `package.nls.<locale>.json` (for example `package.nls.zh-cn.json`).
-- **Messages shown at runtime:** written in the code as `l10n.t('English text')`. `npm run l10n:export` collects them into `l10n/bundle.l10n.json`, and each translation is in `l10n/bundle.l10n.<locale>.json`. The English text is the key; `{0}` stands for a value filled in at runtime.
+- **Messages shown at runtime:** written in the code as `l10n.t('English text')`. `pnpm run l10n:export` collects them into `l10n/bundle.l10n.json`, and each translation is in `l10n/bundle.l10n.<locale>.json`. The English text is the key; `{0}` stands for a value filled in at runtime.
 - **Adding a language:** copy both English files under the locale's name and translate the values. Keep every `{0}`, `$(icon)`, `` `code` ``, `#setting#` and `[link](command:…)` as they are.
 
-`npm run check` fails when a string has no translation, a translation drops one of those tokens, or `l10n/bundle.l10n.json` no longer matches the code. Voice announcements (`sound.speak`) stay in English, because a system without a voice for the display language would read them garbled or not at all.
+`pnpm run check` fails when a string has no translation, a translation drops one of those tokens, or `l10n/bundle.l10n.json` no longer matches the code. Voice announcements (`sound.speak`) stay in English, because a system without a voice for the display language would read them garbled or not at all.
 
 
 ## License
