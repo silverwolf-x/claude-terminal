@@ -66,7 +66,7 @@ class UsageStatus {
     this.cfg = cfg;
     this.log = log;
     this.claudeDir = path.dirname(projectsDir);
-    this.tracker = new UsageTracker(projectsDir);
+    this.tracker = new UsageTracker(projectsDir, (m) => log.warn(`Usage not counted: ${m}`));
     this.prices = new PriceBook(priceCacheFile);
     this.item = vscode.window.createStatusBarItem('claudeTerminal.usage', vscode.StatusBarAlignment.Right, 998);
     this.item.name = l10n.t('Claude Usage');

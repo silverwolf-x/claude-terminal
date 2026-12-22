@@ -13,6 +13,7 @@ const DEFAULT_URL = 'https://raw.githubusercontent.com/BerriAI/litellm/main/mode
 const REFRESH_MS = 24 * 60 * 60 * 1000;
 const RETRY_MS = 60 * 60 * 1000;
 const MAX_BYTES = 32 * 1024 * 1024;
+/** Long-context rates (`long`) apply when a request's prompt, cache included, exceeds this. */
 const LONG_CONTEXT_TOKENS = 200000;
 
 /**
@@ -97,27 +98,17 @@ function tableFromSnapshot(json) {
 }
 
 /**
- * Exact id first, then the id without a date suffix, then the longest table id that is a
- * `-`-delimited prefix (so a new `claude-opus-5-5-20270101` snapshot finds `claude-opus-5-5`,
- * but `claude-opus-5-5` never falls back to `claude-opus-5`).
+ * The id itself, else the longest table id that a date suffix follows (so a new
+ * `claude-opus-5-5-20270101` snapshot finds `claude-opus-5-5`, but `claude-opus-5-5` never falls
+ * back to `claude-opus-5`). One key lookup per `-` in the id, whatever the size of the table.
  */
 function lookup(table, model) {
-  if (!table) return null;
   const m = normalizeModel(model);
-  if (!m) return null;
-  if (table[m]) return table[m];
-  const undated = m.replace(/-\d{8}$/, '');
-  if (table[undated]) return table[undated];
-  let best = null;
-  for (const k of Object.keys(table)) {
-    if (m.startsWith(k + '-') && /^\d{8}/.test(m.slice(k.length + 1)) && (!best || k.length > best.length)) best = k;
+  for (let i = m.length; table && i > 0; i = m.lastIndexOf('-', i - 1)) {
+    const hit = (i === m.length || /^-\d{8}/.test(m.slice(i))) && table[m.slice(0, i)];
+    if (hit) return hit;
   }
-  return best ? table[best] : null;
-}
-
-/** Rates for one request: long-context rates apply when the prompt (incl. cache) exceeds 200k tokens. */
-function ratesFor(p, promptTokens) {
-  return p.long && promptTokens > LONG_CONTEXT_TOKENS ? p.long : p;
+  return null;
 }
 
 function download(url, timeoutMs = 30000, hops = 5) {
@@ -209,4 +200,4 @@ class PriceBook {
   }
 }
 
-module.exports = { DEFAULT_URL, REFRESH_MS, LONG_CONTEXT_TOKENS, normalizeModel, tableFromSnapshot, lookup, ratesFor, PriceBook };
+module.exports = { DEFAULT_URL, REFRESH_MS, LONG_CONTEXT_TOKENS, normalizeModel, tableFromSnapshot, lookup, PriceBook };

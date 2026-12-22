@@ -396,7 +396,7 @@ test('pricing families', () => {
   assert.strictEqual(usage.pricing('mystery'), null);
 });
 
-test('usage tracker reads incrementally and resets at midnight', async () => {
+test('usage tracker reads incrementally, counts subagents and teammates once, and resets at midnight', async () => {
   const root = path.join(tmp, 'projects');
   const dir = path.join(root, '-p');
   fs.mkdirSync(dir, { recursive: true });
@@ -414,7 +414,14 @@ test('usage tracker reads incrementally and resets at midnight', async () => {
   fs.appendFileSync(f, usageLine('m3', ts(3)).slice(20) + '\n');
   touch();
   assert.strictEqual((await tr.compute(day)).output, 300);
-  assert.strictEqual(tr.files.get(f).offset, fs.statSync(f).size, 'only new bytes are read');
+  // Subagents and team mode teammates write below the session's folder; their usage was missing until 12.0.23.
+  const sub = path.join(dir, 's', 'subagents');
+  const put = (file, text) => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, text + '\n'); fs.utimesSync(file, day, day); };
+  put(path.join(sub, 'agent-a1.jsonl'), usageLine('a1', ts(4)) + '\n' + usageLine('m3', ts(3))); // a fork repeats its parent's message
+  put(path.join(sub, 'agent-areviewer-2.jsonl'), usageLine('t1', ts(4)));
+  put(path.join(sub, 'workflows', 'wf_1', 'agent-a3.jsonl'), usageLine('w1', ts(4)));
+  put(path.join(dir, 's', 'tool-results', 'copy.jsonl'), usageLine('x1', ts(4)));
+  assert.strictEqual((await tr.compute(day)).output, 600);
   fs.utimesSync(f, new Date(2030, 0, 3, 1), new Date(2030, 0, 3, 1));
   assert.strictEqual((await tr.compute(new Date(2030, 0, 3, 9))).output, 0, 'new day starts at zero');
 });

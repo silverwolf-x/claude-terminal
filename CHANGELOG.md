@@ -1,5 +1,10 @@
 # Changelog
 
+## 12.0.23
+- **Subagents and team mode now count.** Today's tokens and cost only covered the main sessions: Claude Code writes subagents, teammates and workflow agents to files of their own (`<session>/subagents/`), which were never read. A message copied into a second transcript (a resumed or forked session) is counted once.
+- **Faster refresh.** Only the lines that carry usage are decoded, and prices are looked up once a model instead of once a message.
+- A transcript that cannot be read or parsed is now reported in the log instead of being skipped silently.
+
 ## 12.0.22
 - **The API credit renews on the 20th.** `claudeTerminal.usage.apiCredit` now defaults to `{"amount": 100, "refresh": "20"}`: $100 a month, counted from the latest 20th. A credit renewed on one day shows the date it starts over (*resets 12/20*), like the plan windows, instead of "renews on the 20th".
 
