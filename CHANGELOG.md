@@ -1,5 +1,10 @@
 # Changelog
 
+## 12.0.25
+- **Plan limits in dollars are measured, for each account.** The shares of all accounts were added up as if they were on the same plan, and any use outside Claude Code made the result too low. Now each 5% rise of an account's share is one measurement, and those disturbed by other programs, other computers or claude.ai are left out. The dollars used cover all of that use, and between two checks they follow what Claude Code spends.
+- **Next to no work in the background.** On Windows and macOS a refresh reads only the transcripts that changed instead of looking at every one (0.03 ms instead of 15 ms with 3,800 files).
+- **Claude prices come from Anthropic's pricing page,** checked every 15 minutes. They came from a snapshot downloaded once a day, and a model newer than that (Opus 5.6, Sonnet 5.6) was silently priced too high by a built-in guess. A model without a published price is now named in the log, and the built-in prices are up to date.
+
 ## 12.0.24
 - **A redrawn usage tooltip.** It is now a picture instead of Markdown tables, which could not control column widths or a meter's length. Every limit is one line with the same columns: a meter, the share used, *used / limit* in dollars, and when it resets. Plan windows and the API credit read alike (*≈$70 / $260*, *≈$9.44 / $100.00*).
 - **Meters are to scale.** They had six cells, so 9%, 17% and 24% all looked the same and 5% looked empty.

@@ -422,6 +422,7 @@ test('usage tracker reads incrementally, counts subagents and teammates once, an
   put(path.join(sub, 'workflows', 'wf_1', 'agent-a3.jsonl'), usageLine('w1', ts(4)));
   put(path.join(dir, 's', 'tool-results', 'copy.jsonl'), usageLine('x1', ts(4)));
   assert.strictEqual((await tr.compute(day)).output, 600);
+  assert.strictEqual(Math.round(tr.tally.spending({ sonnet: { input: 0, output: 1e6 } })(Date.parse(ts(3)), /claude/)), 400, 'dollars since a time');
   fs.utimesSync(f, new Date(2030, 0, 3, 1), new Date(2030, 0, 3, 1));
   assert.strictEqual((await tr.compute(new Date(2030, 0, 3, 9))).output, 0, 'new day starts at zero');
 });
@@ -530,7 +531,7 @@ test('cost uses custom > snapshot > built-in prices, and long-context rates abov
   const t = pricing.tableFromSnapshot(SNAPSHOT);
   const u = { input_tokens: 1e6, output_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 };
   close(usage.usageFromText(usageLine('a', '2026-01-01T01:00:00Z', 'claude-opus-5-5', u), 0, {}, t).cost, 4);
-  close(usage.usageFromText(usageLine('a', '2026-01-01T01:00:00Z', 'claude-opus-5-5', u), 0, {}, null).cost, 5, 'built-in table without a snapshot');
+  close(usage.usageFromText(usageLine('a', '2026-01-01T01:00:00Z', 'claude-opus-5-5', u), 0, {}, null).cost, 4, 'built-in table without a snapshot');
   close(usage.usageFromText(usageLine('a', '2026-01-01T01:00:00Z', 'claude-opus-5-5', u), 0, { 'opus-5-5': { input: 1, output: 1 } }, t).cost, 1);
   close(usage.usageFromText(usageLine('a', '2026-01-01T01:00:00Z', 'claude-haiku-4-5', u), 0, {}, t).cost, 1, 'unknown to the snapshot → built-in');
   const small = { input_tokens: 100000, output_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 };
@@ -564,6 +565,17 @@ test('price book: caches downloads, refreshes daily, keeps the old table on fail
   assert.strictEqual(await b.refresh('other-url'), false, 'still inside the retry window');
   now += 3600e3 + 1;
   assert.strictEqual(await b.refresh('u'), true);
+  // Anthropic's page is ahead of the snapshot when a model is new, and wins over it.
+  const row = (name, ...usd) => `| Claude ${name} | ${usd.map((x) => `$${x} / MTok`).join(' | ')} |`;
+  const page = [row('Opus 5.6 ([new](https://x))', 4, 5, 8, '0.20<sup>2</sup>', 20), row('Opus 5.5', 3, 4, 6, '0.15', 15), '| Claude Opus 5.6 | $8 / MTok | $40 / MTok |'].join('\n').replaceAll('<sup>2</sup> / MTok', ' / MTok<sup>2</sup>');
+  const c = new pricing.PriceBook(file, { now: () => now, download: async (url) => (url === pricing.CLAUDE_URL ? page : JSON.stringify(SNAPSHOT)) });
+  assert.strictEqual(await c.refreshClaude(), true);
+  assert.strictEqual(await c.refreshClaude(), false, 'not asked again at once');
+  now += pricing.REFRESH_MS + 1;
+  await c.refresh('u');
+  const d = new pricing.PriceBook(file, deps);
+  assert.deepStrictEqual(d.table['claude-opus-5-6'], { input: 4, output: 20, cacheWrite5m: 5, cacheWrite1h: 8, cacheRead: 0.2 });
+  assert.deepStrictEqual([d.table['claude-opus-5-5'].input, d.table['gpt-5'].input], [3, c.table['gpt-5'].input], 'a new snapshot does not undo the page');
   const empty = new pricing.PriceBook(path.join(tmp, 'prices', 'x.json'), { now: () => now, download: async () => '{"gpt-5": {}}' });
   assert.strictEqual(await empty.refresh('u'), false, 'a snapshot without Claude models is rejected');
 });
@@ -864,6 +876,39 @@ test('plan limits: probe = smallest request; retries a retired model; reports er
   assert.deepStrictEqual([limited.ok, limited.windows[0].status], [true, 'rejected'], 'a 429 still carries the limits');
   const down = await limits.probeLimits(OAT(0), { timeoutMs: 20, fetchImpl: (u, init) => new Promise((_, reject) => init.signal.addEventListener('abort', () => reject(Object.assign(new Error('aborted'), { name: 'AbortError' })))) });
   assert.deepStrictEqual([down.ok, down.error], [false, 'timed out']);
+});
+
+test('plan limits: what a full window is worth, measured while Claude Code is the only one using it', () => {
+  const H = 3600e3;
+  const t0 = 1000 * H;
+  const state = {};
+  const spends = []; // [time, dollars]
+  let weekly;
+  const check = (at, active, shares) => {
+    const results = Object.entries(shares).map(([key, [utilization, resetAt, week = 0]]) => (
+      { key, active: key === active, ok: true, windows: [{ id: '5h', utilization, resetAt }, { id: '7d', utilization: week, resetAt: t0 + 100 * H }] }));
+    const worth = limits.learnWorth(state, results, (since) => spends.reduce((sum, [t, usd]) => sum + (t >= since && t < at ? usd : 0), 0), at);
+    weekly = Object.fromEntries(Object.entries(worth).map(([k, v]) => [k, v['7d']]));
+    return Object.fromEntries(Object.entries(worth).map(([k, v]) => [k, Math.round(v['5h'])]));
+  };
+  const end = t0 + 5 * H;
+  spends.push([t0 + 1, 20]);
+  assert.deepStrictEqual(check(t0 + H, 'big', { big: [0.1, end], small: [0.3, end, 0.05] }), {}, 'which account the dollars before the first check belong to is not known');
+  spends.push([t0 + H + 1, 20]);
+  assert.deepStrictEqual(check(t0 + 1.5 * H, 'big', { big: [0.2, end], small: [0.3, end, 0.05] }), { big: 200 }, 'a spare is not guessed at');
+  spends.push([t0 + 1.5 * H + 1, 2]);
+  assert.deepStrictEqual(check(t0 + 2 * H, 'big', { big: [0.5, end], small: [0.3, end, 0.05] }), { big: 200 }, 'mostly another program: this rise does not pull down what was measured alone');
+  spends.push([t0 + 2 * H + 1, 40]);
+  assert.deepStrictEqual(check(t0 + 3 * H, 'big', { big: [0.7, end], small: [0.3, end, 0.05] }), { big: 200 });
+  spends.push([t0 + 3 * H + 1, 50]);
+  assert.deepStrictEqual(check(t0 + 4 * H, 'small', { big: [0.8, end], small: [0.4, end, 0.075] }), { big: 200 }, 'switched in between: nobody knows who paid');
+  spends.push([t0 + 4 * H + 1, 4]);
+  assert.deepStrictEqual(check(t0 + 4.5 * H, 'small', { big: [0.8, end], small: [0.5, end, 0.1] }), { big: 200, small: 40 }, 'each account has its own');
+  const next = t0 + 11 * H;
+  assert.deepStrictEqual(check(t0 + 6 * H, 'small', { big: [0, next], small: [0.1, next, 0.1] }), { big: 200, small: 40 }, 'a new window starts from the last estimate');
+  // Another program uses it; both shares see that, so the week is still measured: 40% of a 5-hour window was 10% of it.
+  check(t0 + 7 * H, 'small', { big: [0, next], small: [0.5, next, 0.2] });
+  assert.strictEqual(Math.round(weekly.small), 160);
 });
 
 test('plan limits: countdowns', () => {

@@ -107,7 +107,7 @@ function errorText(status, body) {
 
 /**
  * One limit check for a token.
- * @returns {Promise<{ok: true, windows: object[], status: string|null, representative: string|null, checkedAt: number}
+ * @returns {Promise<{ok: true, windows: object[], status: string|null, representative: string|null, org?: string, checkedAt: number}
  *   | {ok: false, error: string, checkedAt: number}>}
  */
 async function probeLimits(token, { fetchImpl = globalThis.fetch, timeoutMs = 15000, now = Date.now } = {}) {
@@ -142,7 +142,7 @@ async function probeLimits(token, { fetchImpl = globalThis.fetch, timeoutMs = 15
     res.headers.forEach((v, k) => { h[k.toLowerCase()] = v; });
     const limits = parseLimitHeaders(h); // also present on 429 "limit reached" responses
     const body = await res.text().catch(() => '');
-    if (limits) return { ok: true, ...limits, checkedAt: now() };
+    if (limits) return { ok: true, ...limits, org: h['anthropic-organization-id'], checkedAt: now() };
     lastError = errorText(res.status, body);
     if (res.status === 401) break; // the token itself is bad: no other model will help
     // otherwise (model retired, not on this plan, a bare 429 …) try the next model
@@ -189,30 +189,78 @@ const HOUR = 3600 * 1000;
 const WINDOWS = {
   '5h': { span: 5 * HOUR, models: /claude/ }, '7d': { span: 7 * 24 * HOUR, models: /claude/ }, '7d_oi': { span: 7 * 24 * HOUR, models: /fable/ },
 };
-/** Shares come in whole percents: below this many in total, the dollars would be mostly rounding error. */
-const MIN_SHARE = 0.05;
+/** Shares come in whole percents: over a smaller rise the dollars would be mostly rounding error. */
+const MIN_RISE = 0.05;
+/** A rise worth at least this much of the high ones was undisturbed. */
+const ALONE = 0.85;
+/** How many of the latest rises count: about a week of steady use. */
+const KEEP = 20;
 
 /**
- * What a full limit window is worth in dollars at API list prices: the dollars spent on this computer
- * since it opened, over the share they used. Transcripts do not say which account paid, so the shares
- * of all accounts are added up (accounts on the same plan). Use on another computer or on claude.ai
- * raises the share but not the dollars, and makes the result too low.
- * @param {{ok: boolean, windows?: {id: string, utilization: number, resetAt?: number}[]}[]} results one per account
+ * What a full limit window of each account is worth in dollars at API list prices.
+ * Each time the share of the account in use has risen by MIN_RISE, the dollars Claude Code spent meanwhile over
+ * that rise say what a full window is worth. The share counts every use of the account, also by other programs,
+ * on other computers and on claude.ai, while the dollars are Claude Code's alone. So other use can only make a rise
+ * look worth less, never more, and the 90th percentile of the latest rises is about what Claude Code measured when
+ * it was alone. The rises near it are added up, which evens out that shares come in whole percents.
+ * (Worth x share) then is what everything together used.
+ * A week is long, so Claude Code is seldom alone for 5% of it. But both shares count the same use, whoever's it is:
+ * how much faster the 5-hour share rises than the weekly one says how many 5-hour windows a week is worth.
+ * O(windows) questions to `spent`.
+ * @param {{active?: string, at?: number, accounts?: Record<string, {last?: object, both: [number, number],
+ *   windows: Record<string, {resetAt: number, from: number, before: number, share: number, rises: [number, number][]}>}>}} state
+ *   changed in place, to be kept between checks. from, before, share: where the rise being measured began (dollars since `from`, less `before`); rises: [dollars, share];
+ *   last: the shares of the check before; both: how much the 5-hour and the weekly share rose in the same time
+ * @param {{key: string, active: boolean, ok: boolean, windows?: {id: string, utilization: number, resetAt?: number}[]}[]} results
+ *   one per account; none is active while an API key pays
  * @param {(since: number, models: RegExp) => number} spent dollars since a time
- * @returns {Record<string, number>} window id -> dollars; a window that cannot be estimated is absent
+ * @returns {Record<string, Record<string, number>>} account key -> window id -> dollars; what was not measured yet is absent
  */
-function windowWorth(results, spent, now = Date.now()) {
-  const out = {};
-  for (const [id, { span, models }] of Object.entries(WINDOWS)) {
-    const all = results.filter((r) => r.ok).map((r) => r.windows.find((w) => w.id === id));
-    if (all.includes(undefined)) continue; // an account that does not report its share: nothing to divide by
-    const used = all.filter((w) => w.utilization > 0 && w.resetAt > now);
-    const share = used.reduce((s, w) => s + w.utilization, 0);
-    if (share < MIN_SHARE) continue;
-    const usd = spent(Math.min(...used.map((w) => w.resetAt - span)), models);
-    if (usd > 0) out[id] = usd / share;
+function learnWorth(state, results, spent, now = Date.now()) {
+  const accounts = (state.accounts ??= {});
+  const inUse = results.find((r) => r.active);
+  // Before the first check nobody was watching: only when there is one account is it known who used the window so far.
+  const same = state.active === undefined ? results.length === 1 : state.active === inUse?.key;
+  if (!inUse || inUse.ok) state.active = inUse?.key ?? '';
+  const worth = {};
+  for (const { key, windows } of results.filter((r) => r.ok)) {
+    const account = (accounts[key] ??= { both: [0, 0], windows: {} });
+    const open = Object.fromEntries(windows.filter((w) => WINDOWS[w.id] && w.resetAt > now).map((w) => [w.id, w]));
+
+    const { last } = account;
+    const rose = ['5h', '7d'].map((id) => (open[id] && last?.[id] && Math.abs(open[id].resetAt - last[id].resetAt) < HOUR ? open[id].utilization - last[id].utilization : NaN));
+    if (rose.every((x) => x >= 0)) account.both = account.both.map((x, i) => (account.both[1] > 0.5 ? x / 2 : x) + rose[i]); // halved: plans change
+    account.last = open;
+
+    for (const { id, utilization, resetAt } of key === inUse?.key ? Object.values(open) : []) {
+      const { span, models } = WINDOWS[id];
+      const w = (account.windows[id] ??= { resetAt: 0, from: 0, before: 0, share: 0, rises: [] });
+      // Dollars are kept in slots of minutes, so what came just before now is counted and then taken off.
+      const startNow = () => Object.assign(w, { resetAt, from: now - HOUR, before: spent(now - HOUR, models), share: utilization });
+      if (!same) startNow();
+      else if (Math.abs(w.resetAt - resetAt) > HOUR) Object.assign(w, { resetAt, from: resetAt - span, before: 0, share: 0 });
+      else if (utilization < w.share) { // a bigger plan, or a limit reset early
+        if (w.share - utilization > MIN_RISE) { w.rises = []; account.both = [0, 0]; }
+        startNow();
+      }
+      const rise = utilization - w.share;
+      if (rise < MIN_RISE - 1e-9) continue;
+      w.rises = [...w.rises, [spent(w.from, models) - w.before, rise]].slice(-KEEP);
+      startNow();
+    }
+
+    for (const [id, { rises }] of Object.entries(account.windows)) {
+      const byWorth = rises.map(([usd, rise]) => [usd / rise, rise]).sort((a, b) => b[0] - a[0]);
+      let above = byWorth.reduce((sum, [, rise]) => sum + rise, 0) * 0.1;
+      const high = byWorth.find(([, rise]) => (above -= rise) < 0)?.[0];
+      if (!high) continue;
+      const alone = byWorth.filter(([usd]) => usd >= ALONE * high);
+      (worth[key] ??= {})[id] = alone.reduce((sum, [usd, rise]) => sum + usd * rise, 0) / alone.reduce((sum, [, rise]) => sum + rise, 0);
+    }
+    const [five, week] = account.both;
+    if (week >= MIN_RISE - 1e-9 && worth[key]?.['5h']) worth[key]['7d'] = worth[key]['5h'] * five / week;
   }
-  return out;
+  return worth;
 }
 
 /** "in 52m", "in 3h 5m", "in 4d 11h", "now". */
@@ -234,4 +282,4 @@ function formatAt(at, now = Date.now()) {
   return d.toDateString() === new Date(now).toDateString() ? time : `${d.toLocaleDateString(loc, { weekday: 'short' })} ${time}`;
 }
 
-module.exports = { PROBE_MODELS, API_PROBE_MODELS, ACTIVE_ENV, findTokens, findApiKeys, parseLimitHeaders, probeLimits, probeApiKey, windowWorth, formatIn, formatAt };
+module.exports = { PROBE_MODELS, API_PROBE_MODELS, ACTIVE_ENV, findTokens, findApiKeys, parseLimitHeaders, probeLimits, probeApiKey, learnWorth, formatIn, formatAt };
