@@ -116,7 +116,7 @@
 	"{0} API list prices": "按 {0} API 标价估算",
 	"built-in API list prices": "按内置 API 标价估算",
 	"limits checked {0}": "限额检查于 {0}",
-	"$(refresh) Refresh": "$(refresh) 刷新",
+	"$(refresh) Click to refresh": "$(refresh) 点击刷新",
 	"{0}s": "{0}秒",
 	"{0}m {1}s": "{0}分{1}秒",
 	"{0}h {1}m": "{0}小时{1}分",

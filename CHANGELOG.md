@@ -1,5 +1,9 @@
 # Changelog
 
+## 12.0.30
+- **The usage card no longer flickers.** VS Code closed the open card and faded in a new one, elsewhere, with every new number in the status bar. The card now stands still while you read it: it changes once a minute, or at once when a limit gets a warning, an account changes or something fails. Clicking the status bar item or coming back to the window shows the latest numbers. The *Refresh* link in the card is gone, a click on the status bar item does the same.
+- **The number in the status bar changes at most once a second**; the first change after a pause still shows at once.
+
 ## 12.0.29
 - **Plan limits follow your use in real time.** Between two checks, the share of the account in use moves with the dollars spent, to a tenth of a percent (*5h 34.6%*). The account in use is also checked sooner: after about 0.1% of the 5-hour window, at most every 10 seconds, in the VS Code window you are working in (others: 1%, once a minute), with a faster request (Haiku, unless Fable was used).
 - **Plan limits in dollars follow every check, down as well as up.** The highest measurement counted for a week, so one wrong check could hold the estimate: a 5-hour window worth about $300 showed $660 for a day. Now the latest rises of the share count together, and those far off the others are left out. What 12.0.27 measured is used from the first check on; older measurements start over.

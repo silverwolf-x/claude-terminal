@@ -175,7 +175,7 @@
 	"{0} API list prices": "{0} API list prices",
 	"built-in API list prices": "built-in API list prices",
 	"limits checked {0}": "limits checked {0}",
-	"$(refresh) Refresh": "$(refresh) Refresh",
+	"$(refresh) Click to refresh": "$(refresh) Click to refresh",
 	"{0}s": "{0}s",
 	"{0}m {1}s": "{0}m {1}s",
 	"{0}h {1}m": "{0}h {1}m",

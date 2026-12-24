@@ -541,9 +541,10 @@ function activate(context) {
   reg('claude-terminal.installHooks', () => installHooks(false));
   reg('claude-terminal.uninstallHooks', uninstallHooks);
   reg('claude-terminal.clearAlerts', () => alerts.clear());
-  reg('claude-terminal.refreshUsage', () => { usage.update(true); usage.refreshLimits(true); });
+  reg('claude-terminal.refreshUsage', async () => { usage.update(true); await usage.refreshLimits(true); usage.redrawCard(); });
   reg('claude-terminal.showLog', () => out.show());
 
+  let wasFocused = vscode.window.state.focused;
   context.subscriptions.push(
     vscode.window.onDidChangeActiveTerminal((t) => {
       if (t && terminals.infoOf(t)) {
@@ -553,7 +554,8 @@ function activate(context) {
     }),
     vscode.window.onDidChangeWindowState((st) => {
       stampFocus();
-      if (st.focused) usage.checkAfterSpending();
+      if (st.focused && !wasFocused) { usage.redrawCard(); usage.checkAfterSpending(); } // the event also says that the user went idle
+      wasFocused = st.focused;
       const t = vscode.window.activeTerminal;
       const sid = t && terminals.infoOf(t)?.sessionId;
       if (st.focused && sid && terminals.isLookingAt(sid)) alerts.acknowledge(sid);

@@ -17,8 +17,11 @@ const { draw } = require('./usageCard');
 const REFRESH_COMMAND = 'claude-terminal.refreshUsage';
 /** A click can force a limit check, but not more often than this. */
 const MIN_FORCED_GAP_MS = 10 * 1000;
-/** Transcripts are written many times a second: the numbers follow at most this often. */
+/** Transcripts are written many times a second. The first change after a pause shows at once, then the number changes at a pace one can read. */
 const FOLLOW_MS = 25;
+const PACE_MS = 1000;
+/** VS Code closes an open tooltip and fades in a new one, elsewhere, whenever it changes: while one reads the card, it has to stand still. */
+const CARD_MS = 60 * 1000;
 /** Spending starts a check: after this share of the 5-hour window, at most this often. The VS Code window in use asks sooner. */
 const CHECK_AFTER = { focused: { share: 0.001, gapMs: 10 * 1000 }, other: { share: 0.01, gapMs: 60 * 1000 } };
 /** Each check is one tiny request per token; beyond this many the footer says how many were left out. */
@@ -34,7 +37,7 @@ const money = (x) => `$${x.toLocaleString('en-US', { minimumFractionDigits: 2, m
 /** An estimate is no better than two digits: 262.4 -> "260". */
 const twoDigits = (x) => Number(x.toPrecision(2)).toLocaleString('en-US');
 /** A live share: cut, not rounded, like the server's own. */
-const pctLive = (u) => `${(Math.floor(u * 1000 + 1e-6) / 10).toFixed(1)}%`;
+const pctLive = (u) => (u >= 1 ? '100%' : `${(Math.floor(u * 1000 + 1e-6) / 10).toFixed(1)}%`);
 /** Dollars that move while one looks: "104", "9.4". */
 const moving = (x) => (x < 10 ? twoDigits(x) : Math.round(x).toLocaleString('en-US'));
 /** At most n characters: the card's columns are fixed. */
@@ -73,9 +76,14 @@ class UsageStatus {
     this.claudeDir = path.dirname(projectsDir);
     this.tracker = new UsageTracker(projectsDir, (m) => log.warn(`Usage not counted: ${m}`), path.join(path.dirname(priceCacheFile), 'usage.json'));
     this.following = null;
+    this.followedAt = 0;
+    /** The card as last drawn: when, and what makes it be drawn again at once (see `drawCard`). */
+    this.cardAt = 0;
+    this.cardState = '';
+    this.cardTimer = null;
     this.tracker.watch(() => {
       this.markDirty();
-      this.following ??= setTimeout(() => { this.following = null; this.update(); }, FOLLOW_MS);
+      this.following ??= setTimeout(() => { this.following = null; this.followedAt = Date.now(); this.update(); }, Math.max(FOLLOW_MS, this.followedAt + PACE_MS - Date.now()));
     });
     this.prices = new PriceBook(priceCacheFile, { warn: (m) => log.warn(m) });
     /** What `learnWorth` remembers, shared by all VS Code windows. */
@@ -387,8 +395,25 @@ class UsageStatus {
     this.item.text = `$(pulse) ${util.formatTokens(tokens)}${showCost ? ` · ${money(t.cost)}` : ''}${w ? ` · ${w.text || `${w.id} ${pct(w.utilization)}`}` : ''}`;
     const level = w ? levelOf(w) : 'ok';
     this.item.backgroundColor = level === 'ok' ? undefined : new vscode.ThemeColor(`statusBarItem.${level}Background`);
-    this.item.tooltip = this.tooltip(t, tokens, showCost);
+    this.drawCard(t, tokens, showCost);
     this.item.show();
+  }
+
+  /** The card changes once in CARD_MS, or at once when it says something else than a higher number: an account, a level, an error, a setting. */
+  drawCard(t, tokens, showCost) {
+    const state = JSON.stringify([vscode.window.activeColorTheme.kind, this.day, showCost, this.cfg('usage.showLimits'), !!this.limitsAt,
+      [...this.limits, ...this.apiLimits].map((r) => [r.name, r.active, r.error, r.windows?.map(levelOf)])]);
+    const wait = state === this.cardState ? this.cardAt + CARD_MS - Date.now() : 0;
+    clearTimeout(this.cardTimer);
+    if (wait > 0) { this.cardTimer = setTimeout(() => this.render(this.totals), wait); this.cardTimer.unref?.(); return; }
+    Object.assign(this, { cardState: state, cardAt: Date.now() });
+    this.item.tooltip = this.tooltip(t, tokens, showCost);
+  }
+
+  /** A click, or coming back to this VS Code window: the card shows the latest numbers. */
+  redrawCard() {
+    this.cardAt = 0;
+    if (this.totals) this.render(this.totals);
   }
 
   /** The card as a picture, then what needs a link or a wrapping sentence as Markdown. */
@@ -397,7 +422,7 @@ class UsageStatus {
     const { svg, width, height, text } = draw({ ...this.today(t, tokens, showCost), sections }, THEMES[vscode.window.activeColorTheme.kind] || 'dark');
     const md = new vscode.MarkdownString('', true);
     md.supportHtml = true;
-    md.isTrusted = { enabledCommands: [REFRESH_COMMAND] };
+    // No command links: they need isTrusted = {…}, which VS Code compares by identity, so every new number in the status bar would redraw an open card.
     const alt = text.replace(/[&<>"\n]/g, (c) => `&#${c.charCodeAt(0)};`);
     md.appendMarkdown(`<img width="${width}" height="${height}" alt="${alt}" src="data:image/svg+xml;base64,${Buffer.from(svg).toString('base64')}">\n\n`);
     for (const n of notes) md.appendMarkdown(`${n}\n\n`);
@@ -535,13 +560,14 @@ class UsageStatus {
       const time = (at) => new Date(at).toLocaleTimeString(loc, { hour: '2-digit', minute: '2-digit' });
       parts.push(l10n.t('limits checked {0}', time(this.limitsAt)));
     }
-    return `[${l10n.t('$(refresh) Refresh')}](command:${REFRESH_COMMAND})${parts.length ? ` · _${parts.join(' · ')}_` : ''}`;
+    return `${l10n.t('$(refresh) Click to refresh')}${parts.length ? ` · _${parts.join(' · ')}_` : ''}`;
   }
 
   dispose() {
     clearInterval(this.limitsTimer);
     clearTimeout(this.following);
     clearTimeout(this.checkTimer);
+    clearTimeout(this.cardTimer);
     this.tracker.dispose();
     this.themeListener.dispose();
     this.item.dispose();
