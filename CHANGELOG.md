@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 12.0.28
 - **Live plan limits.** The limits were asked for with a request every few minutes. Every answer Claude Code gets already carries them, so a small mod for Claude Code (*Enable Live Plan Limits*, asked once) now passes them on: the status bar follows each answer, also of subagents, within a fraction of a second and without a request. In between, the share of the account in use moves with the dollars spent, to a tenth of a percent (*5h 34.6%*). Without the mod the checks by request stay, now only for the account in use when they come from spending.
 - **Usage follows the transcripts at once** instead of every 30 seconds, a window that is over shows 0% right away, and switching the token in `settings.json` is noticed.
 - **Uninstalling reports** what it could not remove instead of hiding it.
