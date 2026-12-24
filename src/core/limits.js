@@ -12,6 +12,8 @@ const { request, refusal } = require('./http');
 const PROBE_URL = 'https://api.anthropic.com/v1/messages';
 /** Tried in order until one returns limit headers (a model may be retired or not on the plan). */
 const PROBE_MODELS = ['claude-fable-5-2', 'claude-haiku-4-5', 'claude-haiku-5-5'];
+/** Four times as fast, without Fable's own limit. */
+const QUICK_MODELS = ['claude-haiku-5-5', 'claude-haiku-4-5'];
 const OAUTH_PREFIX = 'sk-ant-oat';
 /** Claude Platform (API) keys: pay-as-you-go from the organization's credit. */
 const API_PREFIX = 'sk-ant-api';
@@ -104,8 +106,8 @@ async function probe(models, headers, extra, read, hopeless, { now = Date.now, .
 }
 
 /** One limit check for a subscription token. The headers also come with a 429 "limit reached". */
-const probeLimits = (token, io = {}) => probe(
-  PROBE_MODELS,
+const probeLimits = (token, { models = PROBE_MODELS, ...io } = {}) => probe(
+  models,
   { authorization: `Bearer ${token}`, 'anthropic-beta': 'oauth-2025-04-20', 'user-agent': 'claude-terminal-vscode' },
   { system: "You are Claude Code, Anthropic's official CLI for Claude." },
   ({ headers }) => {
@@ -178,7 +180,8 @@ function measured(steps) {
  * O(windows) questions to `spent`; at most KEEP steps a window are kept.
  * @param {{active?: string, windows?: Record<string, {resetAt: number, mark: {from: number, before: number, share: number} | null,
  *   steps: {usd: number, rise: number}[]}>}} state changed in place, to be kept between checks.
- *   windows: by "<account key> <window id>"; mark: where the step being measured began (dollars since `from`, less `before`)
+ *   windows: by "<account key> <window id>"; mark: where the step being measured began (dollars since `from`, less `before`);
+ *   the share rose somewhere between two checks, on average halfway: `lead` is half of the dollars in between; seen: the last check
  * @param {{key: string, active: boolean, ok: boolean, windows?: {id: string, utilization: number, resetAt?: number}[]}[]} results
  *   one per account; none is active while an API key pays
  * @param {(since: number, models: RegExp) => number} spent dollars since a time
@@ -210,8 +213,9 @@ function learnWorth(state, results, spent, now = Date.now()) {
         const rise = utilization - w.mark.share;
         if (rise > 1e-9) {
           w.steps = [...w.steps, { usd: Math.max(0, spent(w.mark.from, models) - w.mark.before), rise }].slice(-KEEP);
-          w.mark = here;
+          w.mark = { ...here, lead: w.seen ? Math.max(0, spent(w.seen.from, models) - w.seen.before) / 2 : 0 };
         }
+        w.seen = here;
       }
       const steps = windows[`${key} ${id}`]?.steps ?? [];
       const full = measured(steps) || pooled || ratio(steps);
@@ -227,27 +231,12 @@ const BELOW_NEXT = 0.0099;
 /**
  * The share of a window used by now. The server says whole percents; in between, the dollars spent move it.
  * @param {number} share as the server last said
- * @param {{full: number, sinceStep: number, sinceAnswer: number, live: boolean}} o dollars: of the full window, spent since
- *   the server first said this share, and since it last answered; live: every answer of Claude Code is seen, so the
- *   server would have said the next percent
+ * @param {{full: number, sinceStep: number, sinceAnswer: number}} o dollars: of the full window, spent since
+ *   the share reached this percent, and since the server last answered
  */
-function liveShare(share, { full, sinceStep, sinceAnswer, live }) {
+function liveShare(share, { full, sinceStep, sinceAnswer }) {
   const atAnswer = Math.min(Math.max(0, sinceStep - sinceAnswer) / full, BELOW_NEXT);
-  const more = atAnswer + sinceAnswer / full;
-  return Math.min(1, share + (live ? Math.min(more, BELOW_NEXT) : more));
-}
-
-/**
- * Newer windows put into the ones known. Answers to parallel requests arrive in any order, so within one window the
- * share only goes up; a limit reset early shows at the next check by request, which replaces all.
- */
-function mergeWindows(known, newer) {
-  const merged = new Map(known.map((w) => [w.id, w]));
-  for (const w of newer) {
-    const old = merged.get(w.id);
-    if (!old || w.resetAt > old.resetAt || (w.resetAt === old.resetAt && w.utilization >= old.utilization)) merged.set(w.id, w);
-  }
-  return [...merged.values()];
+  return Math.min(1, share + atAnswer + sinceAnswer / full);
 }
 
 /** A window as 12.0.27 kept it. Its marks are the steps; its highest span so far is dropped, one wrong check could set it. */
@@ -277,4 +266,4 @@ function formatAt(at, now = Date.now()) {
   return d.toDateString() === new Date(now).toDateString() ? time : `${d.toLocaleDateString(loc, { weekday: 'short' })} ${time}`;
 }
 
-module.exports = { WINDOWS, PROBE_MODELS, API_PROBE_MODELS, findSecrets, findTokens, findApiKeys, parseLimitHeaders, probeLimits, probeApiKey, learnWorth, liveShare, mergeWindows, formatIn, formatAt };
+module.exports = { WINDOWS, PROBE_MODELS, QUICK_MODELS, API_PROBE_MODELS, findSecrets, findTokens, findApiKeys, parseLimitHeaders, probeLimits, probeApiKey, learnWorth, liveShare, formatIn, formatAt };

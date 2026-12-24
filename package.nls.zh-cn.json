@@ -22,8 +22,6 @@
 	"command.uninstallHooks.title": "移除 Claude Code Hooks",
 	"command.clearAlerts.title": "清除提醒",
 	"command.refreshUsage.title": "刷新用量",
-	"command.enableLiveLimits.title": "启用实时套餐限额（给 Claude Code 添加 Mod）",
-	"command.disableLiveLimits.title": "移除实时套餐限额",
 	"command.showLog.title": "显示日志",
 	"config.section.terminal.title": "终端",
 	"config.terminal.command.description": "启动 Claude Code 的命令。仅限用户设置（工作区无法修改）。",
@@ -77,7 +75,7 @@
 	"config.usage.pricingUrl.markdownDescription": "除 Claude 以外的模型估算费用时使用的公开价格快照（Claude 直接读取 Anthropic 官方价格页；LiteLLM `model_prices_and_context_window.json` 格式）。只采用各厂商对自家模型的官方价格，忽略转售商、网关和云平台的价格。每天最多下载一次并缓存；无法访问时先用上次缓存的副本，再用内置价格表。留空则从不下载，只用内置价格。",
 	"config.usage.showLimits.markdownDescription": "显示在 `~/.claude/settings.json`（`env`）和 `~/.claude/.credentials.json` 中找到的 Claude 订阅 token（`sk-ant-oat…`）的套餐限额（5 小时、每周和 Fable 每周窗口，含重置时间，并按 API 标价估算 5 小时和每周窗口各值多少美元），以及 API 额度：Claude Console 组织花了多少美元（本月，或赠金发放以来）和今天花了多少（用 Admin key 读取：`sk-ant-admin…`，写在 `env` 的 `ANTHROPIC_ADMIN_KEY`；它不能调用模型，所以花不了额度），和每个 API key（`sk-ant-api…`）是否还能用。已过完的天是 Anthropic 的官方金额；今天是按 API 标价折算的 token 用量（≈）。Anthropic 不报告余额，设置 `#claudeTerminal.usage.apiCredit#` 后可看到剩余。订阅 token 和 API key 的检查是向 `api.anthropic.com` 发一个 1-token 请求（订阅 token 用 Fable，以便报告它自己的每周限额，没有 Fable 时用 Haiku；API key 用你的 `ANTHROPIC_MODEL` 或 Haiku），它和其他请求一样计入你的用量。token 和 key 从不写入日志，也不会发送到别处。",
 	"config.usage.apiCredit.markdownDescription": "你的 API 额度，用来显示剩余：`amount` 是金额（美元），`refresh` 是每月刷新赠与的日期（或日期范围，如 `\"12-20\"`），花费从最近一次刷新日累计。一次性的赠金改填 `since`（发放日，`YYYY-MM-DD`），有到期日再填 `expires`。不填 `since` 就是套餐每月的额度，从每月 1 日累计。默认：`{\"amount\": 100, \"refresh\": \"20\"}`。需要 Admin key，见 `#claudeTerminal.usage.showLimits#`。",
-	"config.usage.limitsRefreshMinutes.markdownDescription": "多久发请求重新检查一次套餐限额。启用实时套餐限额（命令“启用实时套餐限额”）后，正在使用的账号跟随 Claude Code 收到的每次回复更新，不发请求；未启用时，用掉约 1% 的 5 小时窗口额度后也会检查一次，最多每分钟一次。`0` = 只在你点击用量项时检查。",
+	"config.usage.limitsRefreshMinutes.markdownDescription": "多久重新检查一次套餐限额。正在使用的账号还会随花费检查：在你正在操作的 VS Code 窗口里，每用掉约 0.1% 的 5 小时窗口额度检查一次，最多每 10 秒一次（其他窗口：1%，每分钟一次）。`0` = 只在你点击用量项时检查。",
 	"config.section.power.title": "电源",
 	"config.power.keepAwake.markdownDescription": "Claude 会话工作期间让电脑保持唤醒：从你发送提示词起到 Claude 完成为止（包括它启动的后台子代理、命令和 Monitor，再加一分钟，免得连续的轮次来回切换）都阻止空闲睡眠。显示器仍可关闭；手动睡眠或合上盖子不受影响。使用系统自带的工具——Windows 上是 `SetThreadExecutionState`，macOS 上是 `caffeinate -i`，Linux 上是 `systemd-inhibit --what=idle`。需要 Claude Code hooks。"
 }

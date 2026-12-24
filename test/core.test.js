@@ -461,14 +461,11 @@ test('uninstall cleanup removes only our hooks and files', () => {
   fs.mkdirSync(path.join(cdir, 'claude-terminal-events'), { recursive: true });
   const user = { model: 'opus', hooks: { Stop: [{ hooks: [{ type: 'command', command: 'say hi' }] }] } };
   fs.writeFileSync(path.join(cdir, 'settings.json'), JSON.stringify(hooks.addHooks(user, process.platform)));
-  require('../src/limitsTap').install(path.join(__dirname, '../mod'), cdir);
-  fs.mkdirSync(path.join(cdir, 'skills', 'mine'));
   fs.writeFileSync(path.join(cdir, 'settings.json.claude-terminal-2026-01-01T00-00-00-000Z.bak'), '{}');
   fs.writeFileSync(path.join(cdir, 'settings.json.mine.bak'), '{}');
   cleanup(home);
   assert.deepStrictEqual(JSON.parse(fs.readFileSync(path.join(cdir, 'settings.json'), 'utf-8')), user);
   assert.ok(!fs.existsSync(path.join(cdir, 'claude-terminal-events')));
-  assert.deepStrictEqual(fs.readdirSync(path.join(cdir, 'skills')), ['mine'], 'the mod that would go on running in Claude Code');
   assert.deepStrictEqual(fs.readdirSync(cdir).filter((n) => n.endsWith('.bak')), ['settings.json.mine.bak'], 'our backups go, including the one uninstall itself took; others stay');
 });
 
