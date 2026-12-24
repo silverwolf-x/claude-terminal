@@ -17,6 +17,8 @@ const { draw } = require('./usageCard');
 const REFRESH_COMMAND = 'claude-terminal.refreshUsage';
 /** A click can force a limit check, but not more often than this. */
 const MIN_FORCED_GAP_MS = 10 * 1000;
+/** Transcripts are written many times a second: the numbers follow at most this often. */
+const FOLLOW_MS = 500;
 /** Checks started by spending come at most this often. */
 const MIN_SPEND_GAP_MS = 60 * 1000;
 /** Each check is one tiny request per token; beyond this many the footer says how many were left out. */
@@ -31,14 +33,18 @@ const kinds = () => [
 const money = (x) => `$${x.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 /** An estimate is no better than two digits: 262.4 -> "260". */
 const twoDigits = (x) => Number(x.toPrecision(2)).toLocaleString('en-US');
+/** A live share: cut, not rounded, like the server's own. */
+const pctLive = (u) => `${(Math.floor(u * 1000 + 1e-6) / 10).toFixed(1)}%`;
+/** Dollars that move while one looks: "104", "9.4". */
+const moving = (x) => (x < 10 ? twoDigits(x) : Math.round(x).toLocaleString('en-US'));
 /** At most n characters: the card's columns are fixed. */
 const clip = (s, n) => (String(s).length > n ? `${String(s).slice(0, n - 1)}…` : String(s));
 /** A name keeps its end, where TOKEN_WORK and TOKEN_HOME differ. */
 const clipName = (s, n) => (s.length > n ? `${s.slice(0, n - 6)}…${s.slice(-5)}` : s);
 /** Tells accounts apart without keeping the token; `claude /login` renews its token every few hours, so it goes by the organization. */
 const accountKey = (t, { org }) => crypto.createHash('sha256').update((t.source === '.credentials.json' && org) || t.token).digest('hex').slice(0, 12);
-/** Dollars of the models a subscription covers. */
-const claudeCost = (t) => Object.entries(t.byModel).reduce((sum, [m, v]) => sum + (/claude/.test(m) ? v.cost : 0), 0);
+/** What Claude Code pays with: an API key before any subscription. */
+const secretInUse = (tokens, apiKeys) => [...apiKeys, ...tokens].find((t) => t.active)?.token || '';
 const pct = (u) => `${Math.min(100, Math.max(0, Math.round(u * 100)))}%`;
 /** A limit's state, for its meter and for the status bar item. */
 const levelOf = (w) => (w.status === 'rejected' || w.utilization >= 0.98 ? 'error'
@@ -66,7 +72,11 @@ class UsageStatus {
     this.log = log;
     this.claudeDir = path.dirname(projectsDir);
     this.tracker = new UsageTracker(projectsDir, (m) => log.warn(`Usage not counted: ${m}`), path.join(path.dirname(priceCacheFile), 'usage.json'));
-    this.tracker.watch(() => this.markDirty());
+    this.following = null;
+    this.tracker.watch(() => {
+      this.markDirty();
+      this.following ??= setTimeout(() => { this.following = null; this.update(); }, FOLLOW_MS);
+    });
     this.prices = new PriceBook(priceCacheFile, { warn: (m) => log.warn(m) });
     /** What `learnWorth` remembers, shared by all VS Code windows. */
     this.worthFile = path.join(path.dirname(priceCacheFile), 'limits.json');
@@ -90,8 +100,20 @@ class UsageStatus {
     this.spendSince = '';
     /** What the full limit windows are worth in dollars (account key -> window id -> USD), as last estimated. */
     this.worth = {};
-    /** The day's Claude dollars at the last check: what came after it is added to the account in use at once. @type {{day: number, usd: number} | null} */
-    this.atCheck = null;
+    /** What `learnWorth` remembers of each window, as last read or saved. */
+    this.learned = {};
+    /**
+     * Anthropic's last answer for the subscription in use, for the dollars since (see `since`): counted from `from`, less `before`.
+     * live: from Claude Code's own requests (limitsTap.js), not a check by request. Null while an API key pays.
+     * @type {{at: number, live: boolean, from: number, before: Record<string, number>} | null}
+     */
+    this.answer = null;
+    /** @type {(since: number, models: RegExp) => number} dollars spent, as of the last rendering */
+    this.spent = () => 0;
+    this.learning = Promise.resolve();
+    this.learnQueued = false;
+    /** The secret Claude Code uses, to notice a switch. */
+    this.inUse = '';
     this.limitsAt = 0;
     this.limitsBusy = false;
     this.limitsTimer = null;
@@ -188,26 +210,66 @@ class UsageStatus {
     };
   }
 
-  /** What Claude Code spent after the last check; it went to the subscription in use. */
-  spentSinceCheck() {
-    if (!this.atCheck || !this.totals || this.apiLimits.some((r) => r.active)) return 0;
-    return Math.max(0, claudeCost(this.totals) - (this.atCheck.day === this.day ? this.atCheck.usd : 0));
+  /** Dollars of a window's models since a mark: dollars since `from`, less `before`. */
+  since({ from, before }, id) {
+    return Math.max(0, this.spent(from, limits.WINDOWS[id].models) - before);
   }
 
-  /** Another check once about 1% of the 5-hour window was spent, so the shares and estimates follow use. */
+  /**
+   * A window at this moment. live: the share with what was spent since the server's answer, where that is known (the
+   * subscription in use). A window that is over starts at nothing, without waiting for an answer.
+   */
+  current(r, w, now = Date.now()) {
+    const full = r.active && this.answer ? this.worth[r.key]?.[w.id] : 0;
+    if (w.resetAt <= now) {
+      const live = full ? Math.min(0.99, this.spent(w.resetAt, limits.WINDOWS[w.id].models) / full) : undefined;
+      return { ...w, utilization: 0, status: undefined, resetAt: undefined, live };
+    }
+    if (!full) return w;
+    const mark = this.learned[`${r.key} ${w.id}`]?.mark;
+    const known = mark && Math.abs(mark.share - w.utilization) < 1e-9;
+    return { ...w, live: limits.liveShare(w.utilization, {
+      full, live: this.answer.live,
+      sinceStep: known ? this.since(mark, w.id) : 0,
+      sinceAnswer: this.since({ from: this.answer.from, before: this.answer.before[w.id] }, w.id),
+    }) };
+  }
+
+  /** Limits that came with an answer to Claude Code itself, see limitsTap.js. */
+  onReading({ org, limits: headers }) {
+    const reading = limits.parseLimitHeaders(headers);
+    const rows = this.limits.filter((r) => r.ok && r.org === org);
+    if (!reading || !rows.length) return;
+    for (const r of rows) Object.assign(r, { ...reading, windows: limits.mergeWindows(r.windows, reading.windows) });
+    if (rows.some((r) => r.active)) this.learn(true).then(() => { if (this.totals) this.render(this.totals); }, (e) => this.log.warn(`Live limits: ${e.message}`));
+    else if (this.totals) this.render(this.totals);
+  }
+
+  /** Without live limits, another check of the account in use once about 1% of its 5-hour window was spent. */
   checkAfterSpending() {
-    if (!this.limitsEvery || this.limitsBusy || !this.cfg('usage.showCost') || Date.now() - this.limitsAt < MIN_SPEND_GAP_MS) return;
+    if (!this.limitsEvery || this.limitsBusy || !this.answer || Date.now() - this.limitsAt < MIN_SPEND_GAP_MS) return;
     const full = this.worth[this.limits.find((r) => r.active)?.key]?.['5h'];
-    if (full && this.spentSinceCheck() >= full / 100) this.refreshLimits();
+    if (full && this.since({ from: this.answer.from, before: this.answer.before['5h'] }, '5h') >= full / 100) this.refreshLimits(false, true);
   }
 
-  /** Check every configured subscription token and API key, and the API spend (in parallel). `force`: an explicit click. */
-  async refreshLimits(force = false) {
+  /** The settings changed: with another token or key in use, everything is checked again. */
+  async checkAccount() {
+    const { tokens, apiKeys } = await this.readTokens();
+    const inUse = secretInUse(tokens, apiKeys);
+    if (this.limitsAt && inUse && inUse !== this.inUse) this.refreshLimits();
+  }
+
+  /**
+   * Check every configured subscription token and API key, and the API spend (in parallel). `force`: an explicit click.
+   * onlyInUse: just the subscription in use; the others keep what they had.
+   */
+  async refreshLimits(force = false, onlyInUse = false) {
     if (!this.cfg('usage.showLimits') || this.limitsBusy) return;
     if (force && Date.now() - this.limitsAt < MIN_FORCED_GAP_MS) return;
     this.limitsBusy = true;
     try {
       const { tokens: all, apiKeys: allKeys, model, adminKey } = await this.readTokens();
+      this.inUse = secretInUse(all, allKeys);
       this.limitsSkipped = Math.max(0, all.length - MAX_TOKENS) + Math.max(0, allKeys.length - MAX_TOKENS);
       const custom = this.cfg('usage.customPricing') || {};
       const priceOf = (m) => resolvePrice(m, custom, this.priceTable());
@@ -215,13 +277,15 @@ class UsageStatus {
       this.spendSince = `${since}|${resetsAt}`;
       [this.limits, this.apiLimits, this.apiSpend] = await Promise.all([
         Promise.all(all.slice(0, MAX_TOKENS).map(async (t) => {
+          const had = onlyInUse && !t.active && this.limits.find((r) => r.name === t.name);
+          if (had) return had;
           const r = await limits.probeLimits(t.token);
           return { key: accountKey(t, r), name: t.name, active: !!t.active, ...r };
         })),
-        Promise.all(allKeys.slice(0, MAX_TOKENS).map(async (t) => ({ name: t.name, active: !!t.active, ...(await limits.probeApiKey(t.token, { model })) }))),
-        adminKey ? apiSpend.fetchSpend(adminKey.token, { priceOf, since, resetsAt }) : null,
+        onlyInUse ? this.apiLimits : Promise.all(allKeys.slice(0, MAX_TOKENS).map(async (t) => ({ name: t.name, active: !!t.active, ...(await limits.probeApiKey(t.token, { model })) }))),
+        onlyInUse ? this.apiSpend : adminKey ? apiSpend.fetchSpend(adminKey.token, { priceOf, since, resetsAt }) : null,
       ]);
-      await this.estimateWorth(custom);
+      await this.learn(false);
       for (const r of [...this.limits, ...this.apiLimits]) if (!r.ok) this.log.warn(`Plan limits for ${r.name}: ${r.error}`);
       if (this.apiSpend && !this.apiSpend.ok) this.log.warn(`API spend: ${this.apiSpend.error}`);
     } catch (e) {
@@ -233,20 +297,39 @@ class UsageStatus {
     if (this.totals) this.render(this.totals);
   }
 
-  /** Right after a check, so the dollars and the shares are of the same moment. */
-  async estimateWorth(custom) {
-    if (!this.cfg('usage.showCost')) { this.worth = {}; return; }
+  /** Right after an answer, so the dollars and the shares are of the same moment. One at a time; readings that come meanwhile share the next. */
+  learn(live) {
+    if (live && this.learnQueued) return this.learning;
+    this.learnQueued = live;
+    const run = () => { this.learnQueued = false; return this.estimateWorth(live); };
+    return (this.learning = this.learning.then(run, run));
+  }
+
+  async estimateWorth(live) {
+    if (!this.cfg('usage.showCost')) { this.worth = {}; this.answer = null; return; }
     if (!this.limits.some((r) => r.ok)) return;
     await this.tracker.refresh(Date.now() - HISTORY_MS);
     let state = {};
     try { state = readJson(this.worthFile); } catch (e) { this.log.warn(`Limit estimates start over: ${e.message}`); }
-    if (!state.windows) state = limits.fromOlderState(state);
     // While an API key is in use it pays, not a subscription.
     const viaKey = this.apiLimits.some((r) => r.active);
     const accounts = this.limits.map((r) => ({ ...r, active: r.active && !viaKey }));
-    this.atCheck = { day: dayStart(), usd: claudeCost(this.tracker.tally.totals(dayStart(), custom, this.priceTable())) };
-    this.worth = limits.learnWorth(state, accounts, this.tracker.tally.spending(custom, this.priceTable()));
+    const was = JSON.stringify(state);
+    this.spent = this.spending();
+    this.worth = limits.learnWorth(state, accounts, this.spent);
+    this.learned = state.windows;
+    if (accounts.some((r) => r.active && r.ok)) {
+      // Dollars are kept in slots of minutes, so what came just before now is counted and then taken off.
+      const from = Date.now() - 3600 * 1000;
+      this.answer = { at: Date.now(), live, from, before: Object.fromEntries(Object.entries(limits.WINDOWS).map(([id, w]) => [id, this.spent(from, w.models)])) };
+    } else if (viaKey) this.answer = null;
+    if (JSON.stringify(state) === was) return; // most answers: the share is still the same
     try { saveJson(this.worthFile, state); } catch (e) { this.log.warn(`Limit estimates not saved: ${e.message}`); }
+  }
+
+  /** @returns {(since: number, models: RegExp) => number} dollars, as of the transcripts read so far */
+  spending() {
+    return this.tracker.tally.spending(this.cfg('usage.customPricing') || {}, this.priceTable());
   }
 
   /**
@@ -295,7 +378,8 @@ class UsageStatus {
     }
     const r = this.limits.find((x) => x.active && x.ok);
     if (!r) return null;
-    return r.windows.find((w) => w.id === claimToWindow(r.representative)) || r.windows[0];
+    const w = this.current(r, r.windows.find((x) => x.id === claimToWindow(r.representative)) || r.windows[0]);
+    return w.live === undefined ? w : { ...w, text: `${w.id} ${pctLive(w.live)}` };
   }
 
   // ── rendering ──
@@ -304,6 +388,7 @@ class UsageStatus {
     this.totals = t;
     const tokens = t.input + t.output + t.cacheRead + t.cacheWrite;
     const showCost = this.cfg('usage.showCost') && t.cost > 0;
+    if (this.answer) this.spent = this.spending();
     const w = this.bindingWindow();
     this.item.text = `$(pulse) ${util.formatTokens(tokens)}${showCost ? ` · ${money(t.cost)}` : ''}${w ? ` · ${w.text || `${w.id} ${pct(w.utilization)}`}` : ''}`;
     const level = w ? levelOf(w) : 'ok';
@@ -382,7 +467,6 @@ class UsageStatus {
       .filter(([id]) => this.limits.some((r) => r.ok && r.windows.some((w) => w.id === id)));
     // Otherwise the clock time, with the weekday whenever it is not today: never a time that reads as earlier today.
     const resets = (w) => (!w.resetAt ? '' : w.resetAt - now < 3600 * 1000 ? limits.formatIn(w.resetAt, now) : limits.formatAt(w.resetAt, now));
-    const since = this.spentSinceCheck();
     const compact = this.limits.length > 4; // many tokens: one line for each spare, or they outgrow the window
     // The token in use, then the others by headroom (the best one to switch to first), failed ones last.
     const headroom = (r) => (r.active ? -2 : !r.ok ? 2 : (fullest(r.windows)?.utilization ?? 0));
@@ -391,10 +475,14 @@ class UsageStatus {
       const item = { name: clipName(r.name.replace(/^CLAUDE_CODE_OAUTH_/, ''), small ? 11 : 24), active: r.active, compact: small };
       if (!r.ok) return { ...item, error: reason(r.error) };
       const meters = windows.map(([id, label]) => {
-        const w = r.windows.find((x) => x.id === id);
-        if (!w) return { label };
+        const found = r.windows.find((x) => x.id === id);
+        if (!found) return { label };
+        const w = this.current(r, found, now);
         const full = this.worth[r.key]?.[id];
-        return { label, used: w.utilization, level: levelOf(w), reset: resets(w), money: full ? `≈$${twoDigits(full * w.utilization + (r.active && id !== '7d_oi' ? since : 0))} / $${twoDigits(full)}` : '' };
+        const used = w.live ?? w.utilization;
+        const dollars = w.live === undefined ? twoDigits : moving;
+        // The level is the server's word alone: an estimate must not say that a limit is reached.
+        return { label, used, share: w.live === undefined ? '' : pctLive(used), level: levelOf(w), reset: resets(w), money: full ? `≈$${dollars(full * used)} / $${twoDigits(full)}` : '' };
       });
       return { ...item, meters: small ? meters : meters.filter((m) => m.used !== undefined) };
     });
@@ -450,13 +538,15 @@ class UsageStatus {
         : l10n.t('built-in API list prices'));
     }
     if (this.cfg('usage.showLimits') && this.limitsAt) {
-      parts.push(l10n.t('limits checked {0}', new Date(this.limitsAt).toLocaleTimeString(loc, { hour: '2-digit', minute: '2-digit' })));
+      const time = (at) => new Date(at).toLocaleTimeString(loc, { hour: '2-digit', minute: '2-digit' });
+      parts.push(this.answer?.live ? l10n.t('live limits {0}', time(this.answer.at)) : l10n.t('limits checked {0}', time(this.limitsAt)));
     }
     return `[${l10n.t('$(refresh) Refresh')}](command:${REFRESH_COMMAND})${parts.length ? ` · _${parts.join(' · ')}_` : ''}`;
   }
 
   dispose() {
     clearInterval(this.limitsTimer);
+    clearTimeout(this.following);
     this.tracker.dispose();
     this.themeListener.dispose();
     this.item.dispose();

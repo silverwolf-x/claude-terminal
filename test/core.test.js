@@ -461,11 +461,14 @@ test('uninstall cleanup removes only our hooks and files', () => {
   fs.mkdirSync(path.join(cdir, 'claude-terminal-events'), { recursive: true });
   const user = { model: 'opus', hooks: { Stop: [{ hooks: [{ type: 'command', command: 'say hi' }] }] } };
   fs.writeFileSync(path.join(cdir, 'settings.json'), JSON.stringify(hooks.addHooks(user, process.platform)));
+  require('../src/limitsTap').install(path.join(__dirname, '../mod'), cdir);
+  fs.mkdirSync(path.join(cdir, 'skills', 'mine'));
   fs.writeFileSync(path.join(cdir, 'settings.json.claude-terminal-2026-01-01T00-00-00-000Z.bak'), '{}');
   fs.writeFileSync(path.join(cdir, 'settings.json.mine.bak'), '{}');
   cleanup(home);
   assert.deepStrictEqual(JSON.parse(fs.readFileSync(path.join(cdir, 'settings.json'), 'utf-8')), user);
   assert.ok(!fs.existsSync(path.join(cdir, 'claude-terminal-events')));
+  assert.deepStrictEqual(fs.readdirSync(path.join(cdir, 'skills')), ['mine'], 'the mod that would go on running in Claude Code');
   assert.deepStrictEqual(fs.readdirSync(cdir).filter((n) => n.endsWith('.bak')), ['settings.json.mine.bak'], 'our backups go, including the one uninstall itself took; others stay');
 });
 
@@ -891,15 +894,25 @@ test('plan limits: what a full window is worth, in dollars from the first check'
   assert.deepStrictEqual(check(t0 + H, 'big', { big: [0.1, end, 0.02], small: [0.3, end, 0.02] }), { big: 50, small: 50 }, 'all dollars over all shares: 20 / 0.4');
   assert.deepStrictEqual(weekly, { big: 500, small: 500 }, 'the week too: 20 / 0.04');
   spends.push([t0 + H + 1, 20]);
-  assert.deepStrictEqual(check(t0 + 1.5 * H, 'big', { big: [0.2, end, 0.04], small: [0.3, end, 0.02] }), { big: 182, small: 80 }, 'measured: 20 / (0.1 + 0.01); the spare: 40 / 0.5');
+  assert.deepStrictEqual(check(t0 + 1.5 * H, 'big', { big: [0.2, end, 0.04], small: [0.3, end, 0.02] }), { big: 200, small: 80 }, 'measured: 20 / 0.1; the spare: 40 / 0.5');
   spends.push([t0 + 1.5 * H + 1, 2]);
-  assert.deepStrictEqual(check(t0 + 2 * H, 'big', { big: [0.6, end, 0.12], small: [0.3, end, 0.02] }).big, 182, 'mostly another program: it does not pull the measurement down');
+  assert.deepStrictEqual(check(t0 + 2 * H, 'big', { big: [0.6, end, 0.12], small: [0.3, end, 0.02] }).big, 200, 'mostly another program: it does not pull the measurement down');
   spends.push([t0 + 2 * H + 1, 40]);
-  assert.deepStrictEqual(check(t0 + 3 * H, 'small', { big: [0.7, end, 0.14], small: [0.4, end, 0.04] }), { big: 182, small: 75 }, 'switched in between: those dollars are not credited to small, which stays pooled, 82 / 1.1');
+  assert.deepStrictEqual(check(t0 + 3 * H, 'small', { big: [0.7, end, 0.14], small: [0.4, end, 0.04] }), { big: 200, small: 75 }, 'switched in between: those dollars are not credited to small, which stays pooled, 82 / 1.1');
   spends.push([t0 + 3 * H + 1, 4]);
-  assert.deepStrictEqual(check(t0 + 3.5 * H, 'small', { big: [0.7, end, 0.14], small: [0.5, end, 0.06] }), { big: 182, small: 36 }, 'each account has its own: 4 / (0.1 + 0.01)');
+  assert.deepStrictEqual(check(t0 + 3.5 * H, 'small', { big: [0.7, end, 0.14], small: [0.5, end, 0.06] }), { big: 200, small: 40 }, 'each account has its own: 4 / 0.1');
   const next = t0 + 11 * H;
-  assert.deepStrictEqual(check(t0 + 6 * H, 'small', { big: [0, next, 0.14], small: [0.1, next, 0.08] }), { big: 182, small: 36 }, 'a new window keeps the estimate');
+  assert.deepStrictEqual(check(t0 + 6 * H, 'small', { big: [0, next, 0.14], small: [0.1, next, 0.08] }), { big: 200, small: 40 }, 'a new window keeps the estimate');
+  // 12.0.27 showed $660 for a $300 window for a day: another session's dollars came in while the share stood still, and the highest measurement stayed.
+  const small = (at, share) => check(at, 'small', { big: [0, next, 0.14], small: [share, next, 0.08] }).small;
+  spends.push([t0 + 6 * H + 1, 30]);
+  assert.strictEqual(small(t0 + 6.2 * H, 0.1), 40, 'dollars without a rise are no measurement');
+  assert.strictEqual(small(t0 + 6.4 * H, 0.13), 40, 'nor are they one when the share moves on: far off the other rises');
+  const seen = [0.16, 0.19, 0.22].map((share, i) => {
+    spends.push([t0 + (6.4 + i / 5) * H + 1, 1.5]);
+    return small(t0 + (6.6 + i / 5) * H, share);
+  });
+  assert.strictEqual(seen.at(-1), 45, 'each later rise moves the estimate: (4 + 3 x 1.5) / 0.19');
 });
 
 // What a plain Claude Platform request really returned (values from an actual response).

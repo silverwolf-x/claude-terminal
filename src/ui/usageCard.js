@@ -4,8 +4,8 @@
 
 /**
  * @typedef {'ok'|'warning'|'error'} Level
- * @typedef {{label: string, used?: number, level?: Level, money?: string, reset?: string, active?: boolean}} Meter
- *   One line, the same for a plan window and the API credit. used: share of the limit (absent: no meter);
+ * @typedef {{label: string, used?: number, share?: string, level?: Level, money?: string, reset?: string, active?: boolean}} Meter
+ *   One line, the same for a plan window and the API credit. used: share of the limit (absent: no meter), said as `share`;
  *   money: "≈$62 / $260"; reset: when it starts over
  * @typedef {{name?: string, active?: boolean, error?: string, meters?: Meter[], note?: string, compact?: boolean}} Item
  *   An account or key. error: why it does not work (instead of meters); compact: all its meters on one line
@@ -59,8 +59,9 @@ function draw(card, theme) {
     if (used > 0) rect(x, y - 7.5, Math.max(7, Math.min(1, used) * w).toFixed(1), 7, c[level]);
   };
   const share = (x, m) => {
-    text(x, percent(m.used), { end: true, weight: 600 });
-    if (m.level === 'warning' || m.level === 'error') icon(x - (percent(m.used).length > 3 ? 48 : 42), m.level);
+    const said = m.share || percent(m.used);
+    text(x, said, { end: true, weight: 600 });
+    if (m.level === 'warning' || m.level === 'error') icon(x - (said.length > 4 ? 52 : said.length > 3 ? 48 : 42), m.level);
   };
 
   // Today: the total, how the models share it, and the four kinds of token.

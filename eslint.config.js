@@ -19,4 +19,5 @@ module.exports = [
       'prefer-const': 'error',
     },
   },
+  { files: ['mod/**/*.js'], languageOptions: { sourceType: 'module' } }, // loaded by Claude Code
 ];

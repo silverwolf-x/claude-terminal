@@ -135,21 +135,50 @@ const HOUR = 3600 * 1000;
 const WINDOWS = {
   '5h': { span: 5 * HOUR, models: /claude/ }, '7d': { span: 7 * 24 * HOUR, models: /claude/ }, '7d_oi': { span: 7 * 24 * HOUR, models: /fable/ },
 };
-/** Shares come in whole percents: over a smaller rise the dollars would be mostly rounding error. */
-const MIN_RISE = 0.05;
+/** Shares come in whole percents, so dollars are compared over at least this much of a rise. */
+const CHUNK = 0.03;
+/** How many of the latest chunks count: enough to even out rounding, few enough to follow a limit that changed. */
+const CHUNKS = 10;
+/** The steps to keep for them: a step is at least one percent. */
+const KEEP = CHUNKS * 3;
+/** A share that fell by more means a bigger plan or a limit reset early; by less, another VS Code window's newer check. */
+const MIN_FALL = 0.05;
+
+const ratio = (steps) => {
+  const [usd, rise] = steps.reduce(([u, r], s) => [u + s.usd, r + s.rise], [0, 0]);
+  return rise ? usd / rise : 0;
+};
+
+/**
+ * Dollars a full window is worth, from what the latest rises of its share cost: all dollars over all of the rise,
+ * without the chunks more than twice off the median one. Those are a burst of use outside Claude Code (share without
+ * dollars) or work that another account paid for (dollars without share). However big, a burst is one chunk.
+ * @param {{usd: number, rise: number}[]} steps
+ * @returns {number} 0: less than a CHUNK was measured
+ */
+function measured(steps) {
+  const chunks = [];
+  let chunk = [];
+  for (const s of [...steps].reverse()) { // from the latest: what is left over is the oldest
+    chunk.push(s);
+    if (chunk.reduce((sum, x) => sum + x.rise, 0) >= CHUNK - 1e-9) { chunks.push(chunk); chunk = []; }
+  }
+  const latest = chunks.slice(0, CHUNKS);
+  const byWorth = latest.map(ratio).sort((x, y) => x - y);
+  const median = byWorth[byWorth.length >> 1]; // of two the higher: use outside Claude Code is the likelier disturbance
+  return ratio(latest.filter((c) => ratio(c) >= median / 2 && ratio(c) <= median * 2).flat());
+}
 
 /**
  * What a full limit window of each account is worth in dollars at API list prices, at once and at every check.
- * For the account in use, each earlier check of the window starts a span: the dollars Claude Code spent since,
- * over the rise of the share since. Shares are whole percents, so the true rise is under rise + 1 point, and
- * other use of the account only adds share, never dollars. So every span is a lower bound and the highest is the
- * closest; it counts for a week. Until an account has been measured over MIN_RISE, the dollars spent per share
- * used of all accounts together stand in, which assumes they are on the same plan.
- * O(marks) questions to `spent`, at most about 100 marks a window.
- * @param {{active?: string, windows?: Record<string, {resetAt: number, marks: {from: number, before: number, share: number}[],
- *   best: {usd: number, rise: number, at: number} | null}>}} state changed in place, to be kept between checks.
- *   windows: by "<account key> <window id>"; marks: where each span began (dollars since `from`, less `before`);
- *   best: the highest span so far
+ * Each time the share of the account in use has risen, the dollars Claude Code spent meanwhile are one step, and the
+ * latest steps say what the window is worth (see `measured`), so the estimate goes up and down with every check.
+ * Until an account has been measured, the dollars spent per share used of all accounts together stand in, which
+ * assumes they are on the same plan.
+ * O(windows) questions to `spent`; at most KEEP steps a window are kept.
+ * @param {{active?: string, windows?: Record<string, {resetAt: number, mark: {from: number, before: number, share: number} | null,
+ *   steps: {usd: number, rise: number}[]}>}} state changed in place, to be kept between checks.
+ *   windows: by "<account key> <window id>"; mark: where the step being measured began (dollars since `from`, less `before`)
  * @param {{key: string, active: boolean, ok: boolean, windows?: {id: string, utilization: number, resetAt?: number}[]}[]} results
  *   one per account; none is active while an API key pays
  * @param {(since: number, models: RegExp) => number} spent dollars since a time
@@ -157,6 +186,7 @@ const MIN_RISE = 0.05;
  */
 function learnWorth(state, results, spent, now = Date.now()) {
   const windows = (state.windows ??= {});
+  for (const [name, w] of Object.entries(windows)) if (w.marks) windows[name] = fromMarks(w, WINDOWS[name.split(' ')[1]].models, spent, now);
   const inUse = results.find((r) => r.active);
   const previous = state.active;
   if (!inUse || inUse.ok) state.active = inUse?.key ?? '';
@@ -168,43 +198,64 @@ function learnWorth(state, results, spent, now = Date.now()) {
     const pooled = used ? spent(Math.min(...open.map((w) => w.resetAt)) - span, models) / used : 0;
     for (const { key, active, utilization, resetAt } of open) {
       if (active) {
-        const w = (windows[`${key} ${id}`] ??= { resetAt: 0, marks: [], best: null });
+        const w = (windows[`${key} ${id}`] ??= { resetAt: 0, mark: null, steps: [] });
         // Dollars are kept in slots of minutes, so what came just before now is counted and then taken off.
-        const mark = { from: now - HOUR, before: spent(now - HOUR, models), share: utilization };
+        const here = { from: now - HOUR, before: spent(now - HOUR, models), share: utilization };
         // Before the first check nobody was watching: only when there is one account is it known who used the window so far.
-        const known = previous === undefined ? results.length === 1 : previous === key && w.marks.length > 0;
-        if (!known) w.marks = [mark];
-        else if (Math.abs(w.resetAt - resetAt) > HOUR) w.marks = [{ from: resetAt - span, before: 0, share: 0 }];
-        else if (utilization < w.marks.at(-1).share) { // a bigger plan, or a limit reset early
-          if (w.marks.at(-1).share - utilization > MIN_RISE + 1e-9) w.best = null;
-          w.marks = [mark];
-        }
+        const known = previous === undefined ? results.length === 1 : previous === key && w.mark;
+        if (!known) w.mark = here;
+        else if (Math.abs(w.resetAt - resetAt) > HOUR) w.mark = { from: resetAt - span, before: 0, share: 0 };
+        else if (w.mark.share - utilization > MIN_FALL + 1e-9) Object.assign(w, { mark: here, steps: [] });
         w.resetAt = resetAt;
-        for (const { from, before, share } of w.marks) {
-          const b = { usd: spent(from, models) - before, rise: utilization - share, at: now };
-          if (!w.best || now - w.best.at > 7 * 24 * HOUR || b.usd / (b.rise + 0.01) >= w.best.usd / (w.best.rise + 0.01)) w.best = b;
+        const rise = utilization - w.mark.share;
+        if (rise > 1e-9) {
+          w.steps = [...w.steps, { usd: Math.max(0, spent(w.mark.from, models) - w.mark.before), rise }].slice(-KEEP);
+          w.mark = here;
         }
-        if (utilization > w.marks.at(-1).share) w.marks.push(mark);
       }
-      const best = windows[`${key} ${id}`]?.best;
-      const measured = best ? best.usd / (best.rise + 0.01) : 0;
-      const full = best?.rise >= MIN_RISE - 1e-9 ? measured : Math.max(measured, pooled);
+      const steps = windows[`${key} ${id}`]?.steps ?? [];
+      const full = measured(steps) || pooled || ratio(steps);
       if (full) (worth[key] ??= {})[id] = full;
     }
   }
   return worth;
 }
 
-/** What 12.0.25 and 12.0.26 measured, as a `state` of learnWorth: the best rise, and where the one being measured began. */
-function fromOlderState({ active, accounts = {} }, now = Date.now()) {
-  const windows = {};
-  for (const [key, account] of Object.entries(accounts)) {
-    for (const [id, { resetAt, from, before, share, rises }] of Object.entries(account.windows)) {
-      const [best] = rises.map(([usd, rise]) => ({ usd, rise, at: now })).sort((a, b) => b.usd / (b.rise + 0.01) - a.usd / (a.rise + 0.01));
-      windows[`${key} ${id}`] = { resetAt, marks: [{ from, before, share }], best: best || null };
-    }
+/** The server cuts or rounds to whole percents: until it says the next one, the share is below it. */
+const BELOW_NEXT = 0.0099;
+
+/**
+ * The share of a window used by now. The server says whole percents; in between, the dollars spent move it.
+ * @param {number} share as the server last said
+ * @param {{full: number, sinceStep: number, sinceAnswer: number, live: boolean}} o dollars: of the full window, spent since
+ *   the server first said this share, and since it last answered; live: every answer of Claude Code is seen, so the
+ *   server would have said the next percent
+ */
+function liveShare(share, { full, sinceStep, sinceAnswer, live }) {
+  const atAnswer = Math.min(Math.max(0, sinceStep - sinceAnswer) / full, BELOW_NEXT);
+  const more = atAnswer + sinceAnswer / full;
+  return Math.min(1, share + (live ? Math.min(more, BELOW_NEXT) : more));
+}
+
+/**
+ * Newer windows put into the ones known. Answers to parallel requests arrive in any order, so within one window the
+ * share only goes up; a limit reset early shows at the next check by request, which replaces all.
+ */
+function mergeWindows(known, newer) {
+  const merged = new Map(known.map((w) => [w.id, w]));
+  for (const w of newer) {
+    const old = merged.get(w.id);
+    if (!old || w.resetAt > old.resetAt || (w.resetAt === old.resetAt && w.utilization >= old.utilization)) merged.set(w.id, w);
   }
-  return { active, windows };
+  return [...merged.values()];
+}
+
+/** A window as 12.0.27 kept it. Its marks are the steps; its highest span so far is dropped, one wrong check could set it. */
+function fromMarks({ resetAt, marks }, models, spent, now) {
+  const kept = marks.filter((m) => m.from > now - WINDOWS['7d'].span); // older transcripts are no longer counted
+  const usd = kept.map((m) => spent(m.from, models) - m.before);
+  const steps = kept.slice(1).map((m, i) => ({ usd: Math.max(0, usd[i] - usd[i + 1]), rise: m.share - kept[i].share }));
+  return { resetAt, mark: kept.at(-1) ?? null, steps: steps.slice(-KEEP) };
 }
 
 /** "in 52m", "in 3h 5m", "in 4d 11h", "now". */
@@ -226,4 +277,4 @@ function formatAt(at, now = Date.now()) {
   return d.toDateString() === new Date(now).toDateString() ? time : `${d.toLocaleDateString(loc, { weekday: 'short' })} ${time}`;
 }
 
-module.exports = { PROBE_MODELS, API_PROBE_MODELS, findSecrets, findTokens, findApiKeys, parseLimitHeaders, probeLimits, probeApiKey, learnWorth, fromOlderState, formatIn, formatAt };
+module.exports = { WINDOWS, PROBE_MODELS, API_PROBE_MODELS, findSecrets, findTokens, findApiKeys, parseLimitHeaders, probeLimits, probeApiKey, learnWorth, liveShare, mergeWindows, formatIn, formatAt };

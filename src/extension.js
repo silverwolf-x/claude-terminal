@@ -13,6 +13,7 @@ const l10n = require('./l10n');
 const hooks = require('./hooks');
 const jsonFile = require('./jsonFile');
 const claims = require('./claims');
+const limitsTap = require('./limitsTap');
 const hookEvents = require('./core/hookEvents');
 const desktopNotify = require('./core/desktopNotify');
 const head = require('./core/transcriptHead');
@@ -60,6 +61,8 @@ const PERMISSION_GRACE_MS = 1500;
 /** @type {WinHelper | null} Windows: one long-lived process for sounds, toasts, speech and keep-awake */ let winHelper = null;
 let hookState = 'none';
 let settingsWatcher = null;
+/** The readings of the plan limits that Claude Code passes on (null: not enabled). @type {{dispose: () => void} | null} */
+let liveLimits = null;
 let onboardTimer = null;
 const intervals = [];
 /** Sessions launched *inside* another Claude session (e.g. `claude -p` run by a tool): id -> first seen. */
@@ -284,6 +287,54 @@ async function maybeOnboard() {
   else if (a === never) await ctx.globalState.update('hooksPromptDeclined', true);
 }
 
+// ── Live plan limits (a mod for Claude Code, see limitsTap.js) ───────────────
+
+const limitsMod = () => path.join(ctx.extensionPath, 'mod');
+
+/** Follow the readings if the user has enabled them; a mod from another version of the extension is replaced. */
+function followLimits() {
+  const state = limitsTap.status(limitsMod(), CLAUDE_DIR);
+  if (state === 'none') return;
+  if (state === 'outdated') { limitsTap.install(limitsMod(), CLAUDE_DIR); out.info('Live limits: mod for Claude Code updated'); }
+  liveLimits ??= limitsTap.watch(CLAUDE_DIR, (reading) => usage.onReading(reading), (m) => out.warn(m));
+}
+
+function enableLiveLimits() {
+  try {
+    limitsTap.install(limitsMod(), CLAUDE_DIR);
+    followLimits();
+  } catch (e) {
+    vscode.window.showErrorMessage(l10n.t('Live plan limits could not be enabled: {0}', e.message));
+    return;
+  }
+  vscode.window.showInformationMessage(l10n.t('Live plan limits enabled. Claude sessions that are already open pick them up after /reload-plugins or a restart.'));
+}
+
+function disableLiveLimits() {
+  liveLimits?.dispose();
+  liveLimits = null;
+  try {
+    limitsTap.remove(CLAUDE_DIR);
+  } catch (e) {
+    vscode.window.showErrorMessage(l10n.t('Live plan limits could not be removed: {0}', e.message));
+    return;
+  }
+  vscode.window.showInformationMessage(l10n.t('Live plan limits removed. The limits are checked by request again.'));
+}
+
+/** Asked once: the mod runs inside every Claude Code session. */
+async function offerLiveLimits() {
+  if (!cfg('usage.showInStatusBar') || !cfg('usage.showLimits') || ctx.globalState.get('liveLimitsDeclined')) return;
+  if (limitsTap.status(limitsMod(), CLAUDE_DIR) !== 'none' || !(await usage.readTokens()).tokens.length) return;
+  const enable = l10n.t('Enable');
+  const never = l10n.t("Don't ask again");
+  const a = await vscode.window.showInformationMessage(
+    l10n.t('Show plan limits in real time? This adds a small mod to {0}. It runs in every Claude Code session and saves the limits that come with each answer, and the account id, to a local file. It reads no token and sends nothing.', '~/.claude/skills/terminal-limits-tap'),
+    enable, l10n.t('Not now'), never);
+  if (a === enable) enableLiveLimits();
+  else if (a === never) await ctx.globalState.update('liveLimitsDeclined', true);
+}
+
 /** Push providers removed in 3.0 (Bark, Telegram): tell the user once instead of failing silently. */
 async function checkPushProvider() {
   const p = cfg('push.provider');
@@ -494,11 +545,12 @@ function activate(context) {
   terminals.adoptExisting().then(() => { terminals.restoreBindings(); refreshTree(); }).catch((e) => out.warn(`Terminals: ${e.message}`));
   refreshHookState();
   try {
-    settingsWatcher = fs.watch(CLAUDE_DIR, (_e, name) => { if (name === 'settings.json') refreshHookState(); });
+    settingsWatcher = fs.watch(CLAUDE_DIR, (_e, name) => { if (name !== 'settings.json') return; refreshHookState(); usage.checkAccount().catch((e) => out.warn(`Plan limits: ${e.message}`)); });
     settingsWatcher.on('error', () => {});
   } catch {}
   loadRecentSessions().catch((e) => out.warn(`Session list: ${e.message}`));
   alerts.updateMute();
+  try { followLimits(); } catch (e) { out.warn(`Live limits: ${e.message}`); }
   usage.update(true);
 
   let ticks = 0;
@@ -542,6 +594,8 @@ function activate(context) {
   reg('claude-terminal.uninstallHooks', uninstallHooks);
   reg('claude-terminal.clearAlerts', () => alerts.clear());
   reg('claude-terminal.refreshUsage', () => { usage.update(true); usage.refreshLimits(true); });
+  reg('claude-terminal.enableLiveLimits', enableLiveLimits);
+  reg('claude-terminal.disableLiveLimits', disableLiveLimits);
   reg('claude-terminal.showLog', () => out.show());
 
   context.subscriptions.push(
@@ -579,7 +633,7 @@ function activate(context) {
   );
 
   onboardTimer = setTimeout(() => {
-    maybeOnboard().catch((e) => out.error(String(e)));
+    maybeOnboard().then(offerLiveLimits).catch((e) => out.error(String(e)));
     checkPushProvider().catch((e) => out.error(String(e)));
   }, 3000);
   out.info(`Activated (hooks: ${hookState})`);
@@ -597,6 +651,8 @@ function activate(context) {
 
 function deactivate() {
   events?.stop();
+  liveLimits?.dispose();
+  liveLimits = null;
   try { settingsWatcher?.close(); } catch {}
   settingsWatcher = null;
   for (const t of intervals.splice(0)) clearInterval(t);

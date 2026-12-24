@@ -1,0 +1,8 @@
+{
+	"name": "terminal-limits-tap",
+	"version": "1.0.0",
+	"description": "Writes the plan limits Claude Code receives to a local file for the Claude Terminal extension.",
+	"author": {
+		"name": "cjnoname"
+	}
+}

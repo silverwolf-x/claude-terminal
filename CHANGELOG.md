@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+- **Live plan limits.** The limits were asked for with a request every few minutes. Every answer Claude Code gets already carries them, so a small mod for Claude Code (*Enable Live Plan Limits*, asked once) now passes them on: the status bar follows each answer, also of subagents, within a fraction of a second and without a request. In between, the share of the account in use moves with the dollars spent, to a tenth of a percent (*5h 34.6%*). Without the mod the checks by request stay, now only for the account in use when they come from spending.
+- **Usage follows the transcripts at once** instead of every 30 seconds, a window that is over shows 0% right away, and switching the token in `settings.json` is noticed.
+- **Uninstalling reports** what it could not remove instead of hiding it.
+- **Plan limits in dollars follow every check, down as well as up.** The highest measurement counted for a week, so one wrong check could hold the estimate: a 5-hour window worth about $300 showed $660 for a day, and checks that should run after 1% of it ran after 2%. Now the latest rises of the share count together, and those far off the others are left out. What 12.0.27 measured is used from the first check on; older measurements start over.
+
 ## 12.0.27
 - **Plan limits show dollars at once and follow use.** Every limit row has its dollars from the first check, instead of after a 5% rise, and use from before that check counts too. A check now also runs after about 1% of the 5-hour window was spent, at most once a minute. What 12.0.25 and 12.0.26 measured is kept.
 

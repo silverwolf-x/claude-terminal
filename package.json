@@ -180,6 +180,16 @@
 				"category": "Claude Terminal"
 			},
 			{
+				"command": "claude-terminal.enableLiveLimits",
+				"title": "%command.enableLiveLimits.title%",
+				"category": "Claude Terminal"
+			},
+			{
+				"command": "claude-terminal.disableLiveLimits",
+				"title": "%command.disableLiveLimits.title%",
+				"category": "Claude Terminal"
+			},
+			{
 				"command": "claude-terminal.showLog",
 				"title": "%command.showLog.title%",
 				"category": "Claude Terminal"
